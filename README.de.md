@@ -28,6 +28,17 @@ Mit `writeCheck` prüft der Hook auch `Write`, `Edit`, `MultiEdit` und `Notebook
 
 Matcher: `"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit"`.
 
+## Entropie-Prüfung (optional)
+
+Die festen Muster kennen nur bekannte Schlüsselformate. Mit `entropyCheck` sucht der Hook zusätzlich nach **unbekannten Geheimnissen**: langen Zufallszeichenketten (`entropy.mjs`, keine Abhängigkeiten). Geprüft werden die hinzugefügten Zeilen bei `git commit` und, wenn `writeCheck` an ist, der neue Inhalt bei `Write`/`Edit`.
+
+- **Kandidaten:** Ketten ab `entropyMinLength` (20) Zeichen aus Base64-/Hex-/URL-sicherem Alphabet. Die Shannon-Entropie wird mit einer Schwelle je Alphabet verglichen: `entropyHexThreshold` (3,0 Bit) für Hex, `entropyBase64Threshold` (4,8 Bit) für alles andere; kürzere Ketten können die volle Entropie nicht erreichen, daher wird die Schwelle mit `log2(min(Länge, Alphabet)) / log2(Alphabet)` skaliert.
+- **Kontext entscheidet:** Als *mögliches Geheimnis* zählt ein Fund nur nach einem Namen wie `key`, `token`, `secret`, `passw`, `auth`, `credential`, `session`, `cookie`, `salt` (`TOKEN=…`, `"client_secret": "…"`, `--token …`, `<password>…`, `Authorization: Bearer …`). Alles andere ist nur ein *Hinweis*: eine Zufallskette in einer anderen Zuweisung oder eine ab `entropyHintLength` (32) Zeichen ganz ohne Kontext. Hex-Ketten zählen nur nach einem Geheimnis-Namen.
+- **Nicht gemeldet:** Git-Hashes und Prüfsummen (Hex ohne Geheimnis-Namen, Namen wie `sha`, `commit`, `hash`, `digest`, `integrity`, `etag`), Integritätswerte `sha512-…`, UUIDs, Daten-URLs und Base64-Bilder/-Schriften, Platzhalter (`example`, `changeme`, `your-…`, `xxx`, `<…>`), Bezeichner, Wörter und Pfade (überwiegend wortartige Teile), Wiederholungen, öffentliche OpenSSH-Schlüssel, Namen mit `PUBLIC_KEY`/`publishable`, das Innere von PEM-Blöcken (Zertifikate; private Schlüssel findet das feste Muster), Lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.sum`, `*.lock`, …), `*.min.js`/`*.min.css`, `*.map`, Pfade aus `entropyIgnorePaths` und Zeilen mit `waechter:erlaubt`/`waechter:allow`.
+- **Stufen:** `"aus"` (**Standard**, bestehende Installationen ändern sich nicht), `"warnen"` (jeder Fund fragt nach), `"blocken"` (ein mögliches Geheimnis zählt wie ein festes Muster: im öffentlichen Repo blockiert, sonst Rückfrage; beim Schreiben gilt `writeCheck`). Hinweise fragen immer nur nach.
+- Die Meldung nennt Datei und Zeile und maskiert den Wert (erste 4 Zeichen + Länge); der Wert selbst wird nie ausgegeben.
+- **Gemessen:** Der Test-Korpus (`test/entropy.test.mjs`) enthält 50 erfundene Geheimnisse in realistischen Zuweisungen (Base62, Base64, Base64url und Hex, 20 bis 64 Zeichen, zur Laufzeit erzeugt) und 44 Zeilen, die nicht anschlagen dürfen (Git-Hashes, Prüfsummen, Integritätswerte, Lockfile-Zeilen, UUIDs, Base64-Bilder, lange Wörter, Bezeichner, Pfade, ein öffentlicher SSH-Schlüssel, Platzhalter, Zahlen). Ergebnis: **50/50 gefunden (100 %), 0/44 Fehlalarme**; der Test verlangt mindestens 90 % und höchstens 2. Bei Zufallsketten von 20 Zeichen entgehen etwa 3 % (meist, weil sie wortartig aussehen), ab 32 Zeichen unter 1 %.
+
 ## Installation
 
 Repo klonen und in `~/.claude/settings.json` einen `PreToolUse`-Hook mit Matcher `Bash` eintragen, der `node $HOME/pfad/zu/waechter/waechter.mjs` aufruft (Beispiel siehe `README.md`).
@@ -44,7 +55,7 @@ Große Diffs: Ist der gestagte Diff (oder das Push-Log) größer als `maxDiffMeg
 
 ## Tests
 
-`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`. Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
+`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/entropy.test.mjs` und `test/entropy-check.test.mjs` (Entropie-Prüfung mit Korpus). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
 
 ## Lizenz
 

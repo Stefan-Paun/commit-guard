@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- Entropy check (`entropy.mjs`, `entropyCheck`: `aus` (default) | `warnen` | `blocken`): finds unknown secrets as long random strings after a secret name, with exclusions for hashes, integrity values, UUIDs, data URLs, placeholders, identifiers, public keys, PEM blocks and lockfiles; thresholds and `entropyIgnorePaths` configurable.
 - Shell parser (`shell.mjs`) and git argument parser (`gitargs.mjs`) replace the `git push|commit` regex.
 - `blockForcePush` (default `false`): deny `--force`, `-f`, `--force-with-lease`, `--force-if-includes` and `+ref` in public repos.
 - Push: refspecs are split into source and destination, both are checked against `blockedBranches` (`refs/heads/` removed, `+` recognised, `HEAD`/empty push = current branch); wildcard refspecs are denied in public repos; `--tags` commits are author-checked.
