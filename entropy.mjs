@@ -15,7 +15,7 @@ const SECRET_NAME = /key|token|secret|passw|pwd|auth|bearer|credential|private|s
 // Names whose values are hashes or public material, not secrets.
 const HASH_NAME = /sha\d*|hash|commit|digest|checksum|integrity|etag|fingerprint|revision|^rev$|^h1$|public|publishable/i
 // Assignment or field: NAME = "…", name: …, "name": "…", name := …, name => …, --name …, ("name", "…")
-const ASSIGNED = /(?:^|[^\w.-])((?:--?)?[A-Za-z_][\w.-]*)["'`\]]?\s*(?::=|=>|[=:,]|\s)\s*["'`]?\s*$/
+const ASSIGNED = /(?:^|[^\w.-])((?:--?)?[A-Za-z_][\w.-]*)["'`\]]?(?:\s*(?::=|=>|[=:,])\s*|\s+)["'`]?$/
 const HEADER = /\b(?:bearer|basic|token)\s+["'`]?$/i
 const XML_TAG = /<([\w:.-]+)>\s*$/
 const DATA_URL = /data:[\w/+.-]*;base64,$/i
@@ -29,10 +29,12 @@ const CROSSES = /x{3,}|X{3,}/ // case-sensitive: xXx occurs in random strings
 const PUBLIC_LINE = /\b(?:ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-nistp\d+|sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\s+$/
 const BLOCK_BEGIN = /-----BEGIN ([A-Z0-9 ]+)-----/
 const BLOCK_END = /-----END ([A-Z0-9 ]+)-----/
+// Only this much text left of a candidate is read for its context: keeps long lines linear.
+const CONTEXT_WINDOW = 200
 const WORD = /[A-Z]?[a-z]{3,}|[A-Z]{4,}/g
 
 // Lockfiles, minified files, source maps and checksum lists: full of hashes, never hand-written secrets.
-const GENERATED_FILE = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|Pipfile\.lock|composer\.lock|go\.sum|flake\.lock|[\w.-]+\.lock)$|\.min\.(?:js|css|mjs)$|\.map$|(?:^|\/)(?:SHA\d*SUMS|checksums?\.txt)$/i
+const GENERATED_FILE = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|Pipfile\.lock|composer\.lock|go\.sum|flake\.lock|[^/]+\.lock)$|\.min\.(?:js|css|mjs)$|\.map$|(?:^|\/)(?:SHA\d*SUMS|checksums?\.txt)$/i
 
 /** Shannon entropy in bits per character. */
 export function shannon(s) {
@@ -127,7 +129,7 @@ export function lineCandidates(line, opts = {}) {
     const value = m[0]
     if (value.length < o.minLength) continue
     const index = m.index
-    const before = line.slice(0, index)
+    const before = line.slice(Math.max(0, index - CONTEXT_WINDOW), index)
     const context = contextOf(before)
     if (excludedBecause(value, before, context, o)) continue
     out.push({ value, strong: context === 'secret', context, index })
@@ -163,6 +165,24 @@ export function scanEntropyText(text, opts = {}) {
   return scanLines(text.split('\n').map((t, i) => [i + 1, t]), opts)
 }
 
+/** File name of a '+++ ' header: trailing tab removed, C-style quotes undone, b/ prefix removed. */
+function fileName(raw) {
+  let name = raw.replace(/\t$/, '')
+  if (name.startsWith('"') && name.endsWith('"')) {
+    const bytes = []
+    const body = name.slice(1, -1)
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] !== '\\') { bytes.push(...Buffer.from(body[i])); continue }
+      const oct = body.slice(i + 1, i + 4)
+      if (/^[0-7]{3}$/.test(oct)) { bytes.push(parseInt(oct, 8)); i += 3; continue }
+      const c = body[++i]
+      bytes.push(({ n: 10, t: 9, '"': 34, '\\': 92 })[c] ?? c.charCodeAt(0))
+    }
+    name = Buffer.from(bytes).toString('utf8')
+  }
+  return name.replace(/^b\//, '')
+}
+
 /**
  * Scans the added lines of a unified diff (git diff -U0). Returns [{ file, strong, line, masked }].
  * `ignore(file)` returns true for files that are skipped (lockfiles etc.).
@@ -176,14 +196,20 @@ export function scanEntropyDiff(diff, { ignore = isGeneratedFile, ...opts } = {}
     if (added.length && !ignore(file)) for (const f of scanLines(added, opts)) findings.push({ file, ...f })
     added = []
   }
+  let left = 0 // lines still belonging to the current hunk: inside it, '+++ x' is added content, not a header
   for (const line of diff.split('\n')) {
-    if (line.startsWith('+++ ')) { flush(); file = line.slice(4).replace(/^b\//, ''); continue }
-    if (line.startsWith('@@')) {
-      flush()
-      nr = Number(line.match(/\+(\d+)/)?.[1] ?? 0)
+    if (left > 0) {
+      if (line.startsWith('+')) { added.push([nr, line.slice(1)]); nr++; left-- } else if (line.startsWith(' ')) { nr++; left-- }
       continue
     }
-    if (line.startsWith('+')) { added.push([nr, line.slice(1)]); nr++; continue }
+    if (line.startsWith('+++ ')) { flush(); file = fileName(line.slice(4)); continue }
+    const hunk = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/)
+    if (hunk) {
+      flush()
+      nr = Number(hunk[1])
+      left = hunk[2] === undefined ? 1 : Number(hunk[2])
+      continue
+    }
     if (line.startsWith('diff ')) flush()
   }
   flush()

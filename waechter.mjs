@@ -231,7 +231,7 @@ function checkCommit(args, repo, config) {
   const entropy = entropyFindings(config, o => scanEntropyDiff(diff, o))
   findings.push(...entropy.hard)
   if (!findings.length && !entropy.soft.length) return
-  const text = `waechter: ${listed([...findings, ...entropy.soft])}`
+  const text = `waechter: ${[...findings.slice(0, findings.length - entropy.hard.length), listed([...entropy.hard, ...entropy.soft])].filter(Boolean).join('; ')}`
   if (!findings.length) return { decision: 'ask', reason: `${text}. Commit anyway?` }
   return repo.isPublic
     ? { decision: 'deny', reason: `${text}. Public repo, commit blocked.` }
@@ -335,7 +335,7 @@ function checkWrite(input, config) {
   findings.push(...entropy.hard)
   if (!findings.length && !entropy.soft.length) return
   if (isIgnored({ dir: repo.top, config }, realAbs)) return // ignored by git: never lands in the repo (errors count as not ignored)
-  const reason = `waechter: ${rel} liegt in einem öffentlichen Repo und würde enthalten: ${listed([...findings, ...entropy.soft])}. ${WRITE_HINT}`
+  const reason = `waechter: ${rel} liegt in einem öffentlichen Repo und würde enthalten: ${[...findings.slice(0, findings.length - entropy.hard.length), listed([...entropy.hard, ...entropy.soft])].filter(Boolean).join('; ')}. ${WRITE_HINT}`
   return { decision: mode === 'blocken' && findings.length ? 'deny' : 'ask', reason }
 }
 

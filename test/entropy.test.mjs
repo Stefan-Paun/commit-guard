@@ -274,7 +274,7 @@ test('options from the config', () => {
 
 test('a large diff stays fast', () => {
   const rand = prng(99)
-  const lines = ['+++ b/big.js', '@@ -0,0 +1,20000 @@']
+  const lines = ['+++ b/big.js', '@@ -0,0 +1,20001 @@']
   for (let i = 0; i < 20000; i++) {
     lines.push(i % 3 ? `+  const value${i} = computeSomething(${i}, "${make(rand, ALPHABETS.b62, 12)}")` : `+  // ${hex40(rand)} ${'word '.repeat(10)}`)
   }
@@ -290,4 +290,29 @@ const hex40 = rand => make(rand, ALPHABETS.hex, 40)
 test('scanLines takes [line, text] pairs', () => {
   const v = make(prng(13), ALPHABETS.url, 36)
   assert.deepEqual(scanLines([[7, `api_key: ${v}`]]), [{ strong: true, line: 7, masked: mask(v) }])
+})
+
+test('long lines stay linear (no backtracking on spaces, bounded context)', () => {
+  const rand = prng(17)
+  const spaces = 'x' + ' '.repeat(4000) + '| ' + Array.from({ length: 40 }, () => make(rand, ALPHABETS.b62, 24)).join(' ')
+  const commas = Array.from({ length: 8000 }, () => make(rand, ALPHABETS.b62, 21)).join(',')
+  const start = performance.now()
+  scanEntropyText(spaces)
+  scanEntropyText(commas)
+  const ms = performance.now() - start
+  assert.ok(ms < 2000, `${ms.toFixed(0)} ms`)
+})
+
+test('diff: added content that looks like a +++ header stays content', () => {
+  const v = make(prng(19), ALPHABETS.b62, 40)
+  const diff = ['+++ b/src/a.js', '@@ -0,0 +1,3 @@', '+x', '+++ dist/x.lock', `+const apiToken = "${v}"`].join('\n')
+  assert.deepEqual(scanEntropyDiff(diff), [{ file: 'src/a.js', strong: true, line: 3, masked: mask(v) }])
+})
+
+test('diff: quoted and tab-terminated file names', () => {
+  const v = make(prng(23), ALPHABETS.b62, 40)
+  const body = ['@@ -0,0 +1 @@', `+token: "${v}"`]
+  assert.deepEqual(scanEntropyDiff(['+++ b/my dir/yarn.lock\t', ...body].join('\n')), [])
+  assert.deepEqual(scanEntropyDiff(['+++ "b/\\303\\244.lock"', ...body].join('\n')), [])
+  assert.equal(scanEntropyDiff(['+++ "b/\\303\\244.js"', ...body].join('\n'))[0].file, 'ä.js')
 })
