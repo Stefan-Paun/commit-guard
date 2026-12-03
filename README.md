@@ -52,6 +52,17 @@ With `writeCheck` set, the hook also looks at `Write`, `Edit`, `MultiEdit` and `
 
 Matcher for the hook: `"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit"`.
 
+## Entropy check (optional)
+
+The fixed patterns only know known key formats. With `entropyCheck` the hook also looks for **unknown secrets**: long random strings (`entropy.mjs`, no dependencies). It runs on the added lines of `git commit` and, when `writeCheck` is on, on the new content of `Write`/`Edit`.
+
+- **Candidates:** runs of at least `entropyMinLength` (20) characters from the base64/hex/URL-safe alphabet. Shannon entropy is compared with a threshold per alphabet: `entropyHexThreshold` (3.0 bits) for hex, `entropyBase64Threshold` (4.8 bits) for everything else; shorter strings cannot reach the full entropy, so the threshold is scaled by `log2(min(length, alphabet)) / log2(alphabet)`.
+- **Context decides:** a finding is a *possible secret* only after a name such as `key`, `token`, `secret`, `passw`, `auth`, `credential`, `session`, `cookie`, `salt` (`TOKEN=…`, `"client_secret": "…"`, `--token …`, `<password>…`, `Authorization: Bearer …`). Anything else is only a *hint*: a random string in another assignment, or one of at least `entropyHintLength` (32) characters without any context. Hex strings only count after a secret name.
+- **Not reported:** git hashes and checksums (hex without a secret name, names like `sha`, `commit`, `hash`, `digest`, `integrity`, `etag`), `sha512-…` integrity values, UUIDs, data URLs and base64 images/fonts, placeholders (`example`, `changeme`, `your-…`, `xxx`, `<…>`), identifiers, words and paths (mostly word-like runs), repetitive strings, OpenSSH public keys, `PUBLIC_KEY`/`publishable` names, the inside of PEM blocks (certificates; private keys are found by the fixed pattern), lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.sum`, `*.lock`, …), `*.min.js`/`*.min.css`, `*.map`, paths matching `entropyIgnorePaths` and lines with `waechter:erlaubt`/`waechter:allow`.
+- **Levels:** `"aus"` (**default**, nothing changes for existing installs), `"warnen"` (every finding asks), `"blocken"` (a possible secret counts like a fixed pattern: denied in a public repo, asked elsewhere; for writes it follows `writeCheck`). Hints only ever ask.
+- The message names file and line and masks the value (first 4 characters + length); the value itself is never printed.
+- **Measured:** the test corpus (`test/entropy.test.mjs`) has 50 made-up secrets in realistic assignments (base62, base64, base64url and hex, 20 to 64 characters, generated at run time) and 44 lines that must not alarm (git hashes, checksums, integrity values, lockfile lines, UUIDs, base64 images, long words, identifiers, paths, an SSH public key, placeholders, numbers). Result: **50/50 found (100 %), 0/44 false alarms**; the test requires at least 90 % and at most 2. On random strings of 20 characters about 3 % are missed (mostly because they look like words); from 32 characters on less than 1 %.
+
 ## Install
 
 Requires Node 18+. Clone this repo, then add to `~/.claude/settings.json`:
@@ -100,7 +111,7 @@ The default config path is `%USERPROFILE%\.config\waechter\config.json`; set `XD
 npm test
 ```
 
-Modules: `shell.mjs` (tokenizer), `gitargs.mjs` (git options, push, refspecs), `waechter.mjs` (checks and hook). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporary repos, made-up data), `test/waechter.test.mjs`. A CI matrix (ubuntu/macos/windows x Node 18/20/22) is in `.github/workflows/test.yml`.
+Modules: `shell.mjs` (tokenizer), `gitargs.mjs` (git options, push, refspecs), `entropy.mjs` (entropy check), `waechter.mjs` (checks and hook). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporary repos, made-up data), `test/waechter.test.mjs`, `test/entropy.test.mjs` and `test/entropy-check.test.mjs` (entropy check with corpus). A CI matrix (ubuntu/macos/windows x Node 18/20/22) is in `.github/workflows/test.yml`.
 
 ## License
 

@@ -11,5 +11,11 @@
   "skipScanPaths": ["**/package-lock.json", "**/*.min.js"],
   "writeCheck": "aus",
   "writeCheckIgnorePaths": ["^test/fixtures/"],
-  "writeCheckMaxBytes": 1000000
+  "writeCheckMaxBytes": 1000000,
+  "entropyCheck": "aus",
+  "entropyIgnorePaths": ["^test/fixtures/"],
+  "entropyHexThreshold": 3.0,
+  "entropyBase64Threshold": 4.8,
+  "entropyMinLength": 20,
+  "entropyHintLength": 32
 }

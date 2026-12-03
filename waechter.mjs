@@ -8,6 +8,7 @@ import { join, dirname, resolve, relative } from 'node:path'
 import { parseShell, trackDirs } from './shell.mjs'
 import { parseGit, parseCommitArgs, parsePushArgs, refNames, gitContext } from './gitargs.mjs'
 import { fileURLToPath } from 'node:url'
+import { scanEntropyDiff, scanEntropyText, isGeneratedFile, entropyOptions, ENTROPY_DEFAULTS } from './entropy.mjs'
 
 // Built-in secret patterns (checked on added diff lines only)
 export const SECRET_PATTERNS = [
@@ -34,6 +35,12 @@ export const DEFAULT_CONFIG = {
   writeCheck: 'aus', // Write/Edit check in public repos: 'aus' | 'warnen' (ask) | 'blocken' (deny)
   writeCheckIgnorePaths: [], // regexes on the repo-relative path (test fixtures etc.) that are never checked
   writeCheckMaxBytes: 1000000, // larger new content is skipped
+  entropyCheck: 'aus', // unknown secrets by entropy (commit, and Write/Edit when writeCheck is on): 'aus' | 'warnen' (ask) | 'blocken'
+  entropyIgnorePaths: [], // regexes on the repo-relative path skipped by the entropy check (lockfiles and *.min.js are always skipped)
+  entropyHexThreshold: ENTROPY_DEFAULTS.hexThreshold, // bits per character for hex strings
+  entropyBase64Threshold: ENTROPY_DEFAULTS.base64Threshold, // bits per character for base64 strings of 64+ characters (scaled for shorter ones)
+  entropyMinLength: ENTROPY_DEFAULTS.minLength, // shorter strings are never checked
+  entropyHintLength: ENTROPY_DEFAULTS.hintLength, // minimum length of a hint without any context
 }
 
 export function loadConfig(path) {
@@ -95,6 +102,31 @@ export function scanText(text, patterns) {
   }
   return findings
 }
+
+const ENTROPY_MODES = new Set(['warnen', 'blocken'])
+const MAX_LISTED = 10
+
+/**
+ * Entropy findings as { hard, soft } message lists. hard = after a secret name with entropyCheck 'blocken'
+ * (treated like a fixed pattern); soft = everything else (only ever asks). Empty when the check is off.
+ */
+function entropyFindings(config, scan) {
+  const out = { hard: [], soft: [] }
+  if (!ENTROPY_MODES.has(config.entropyCheck)) return out
+  const ignorePaths = rx(config.entropyIgnorePaths ?? [])
+  const ignore = file => isGeneratedFile(file) || ignorePaths.some(r => r.test(file))
+  for (const f of scan({ ignore, allowMarks: ALLOW_MARKS, ...entropyOptions(config) })) {
+    const where = f.file ? `${f.file}:${f.line}` : `Zeile ${f.line}`
+    const text = `${f.strong ? 'possible secret (high entropy)' : 'random-looking string (hint)'} in ${where} (${f.masked})`
+    const list = f.strong && config.entropyCheck === 'blocken' ? out.hard : out.soft
+    if (!list.includes(text)) list.push(text)
+  }
+  return out
+}
+
+const listed = items => items.length > MAX_LISTED
+  ? [...items.slice(0, MAX_LISTED), `${items.length - MAX_LISTED} more`].join('; ')
+  : items.join('; ')
 
 const TOO_BIG = Symbol('too-big')
 const megabytes = config => Math.max(Number(config?.maxDiffMegabytes) || DEFAULT_CONFIG.maxDiffMegabytes, 0.001)
@@ -177,13 +209,14 @@ function checkCommit(args, repo, config) {
   const ctx = repo.ctx
   const skips = (config.skipScanPaths ?? []).map(g => `:(exclude,glob)${g}`)
   const tail = skips.length ? ['--', '.', ...skips] : []
-  let diff = git(ctx, ['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', '-U0', ...tail]) ?? ''
+  const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U0']
+  let diff = git(ctx, ['diff', '--cached', ...DIFF, ...tail]) ?? ''
   if (diff === TOO_BIG) return tooBig(config)
   if (opts.all || opts.paths.length) {
     // -a: everything tracked; with paths: those files as they are in the working tree
     const limit = opts.all || !opts.paths.length ? tail : ['--', ...opts.paths, ...skips]
-    const head = git(ctx, ['diff', 'HEAD', '--no-color', '--no-ext-diff', '--no-textconv', '-U0', ...limit])
-    const more = head ?? git(ctx, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-U0', ...limit]) ?? '' // no HEAD yet: plain diff
+    const head = git(ctx, ['diff', 'HEAD', ...DIFF, ...limit])
+    const more = head ?? git(ctx, ['diff', ...DIFF, ...limit]) ?? '' // no HEAD yet: plain diff
     if (more === TOO_BIG) return tooBig(config)
     diff += '\n' + more
   }
@@ -195,8 +228,11 @@ function checkCommit(args, repo, config) {
     }
     if (opts.author?.includes('<') && !emailOk(opts.author, config)) findings.push(`--author does not match ${config.requiredEmailPattern}`)
   }
-  if (!findings.length) return
-  const text = `waechter: ${findings.join('; ')}`
+  const entropy = entropyFindings(config, o => scanEntropyDiff(diff, o))
+  findings.push(...entropy.hard)
+  if (!findings.length && !entropy.soft.length) return
+  const text = `waechter: ${[...findings.slice(0, findings.length - entropy.hard.length), listed([...entropy.hard, ...entropy.soft])].filter(Boolean).join('; ')}`
+  if (!findings.length) return { decision: 'ask', reason: `${text}. Commit anyway?` }
   return repo.isPublic
     ? { decision: 'deny', reason: `${text}. Public repo, commit blocked.` }
     : { decision: 'ask', reason: `${text}. Commit anyway?` }
@@ -293,15 +329,14 @@ function checkWrite(input, config) {
   const max = Number.isFinite(config.writeCheckMaxBytes) ? config.writeCheckMaxBytes : 1000000
   const patterns = buildPatterns(config, true)
   const findings = []
-  for (const text of pieces) {
-    if (text.length > max || text.includes('\0')) continue
-    findings.push(...scanText(text, patterns))
-  }
-  if (!findings.length) return
+  const checked = pieces.filter(text => text.length <= max && !text.includes('\0'))
+  for (const text of checked) findings.push(...scanText(text, patterns).map(f => `${f.kind}, Zeile ${f.line} (${f.masked})`))
+  const entropy = entropyFindings(config, o => (o.ignore(rel) ? [] : checked.flatMap(text => scanEntropyText(text, o))))
+  findings.push(...entropy.hard)
+  if (!findings.length && !entropy.soft.length) return
   if (isIgnored({ dir: repo.top, config }, realAbs)) return // ignored by git: never lands in the repo (errors count as not ignored)
-  const list = findings.map(f => `${f.kind}, Zeile ${f.line} (${f.masked})`).join('; ')
-  const reason = `waechter: ${rel} liegt in einem öffentlichen Repo und würde enthalten: ${list}. ${WRITE_HINT}`
-  return { decision: mode === 'blocken' ? 'deny' : 'ask', reason }
+  const reason = `waechter: ${rel} liegt in einem öffentlichen Repo und würde enthalten: ${[...findings.slice(0, findings.length - entropy.hard.length), listed([...entropy.hard, ...entropy.soft])].filter(Boolean).join('; ')}. ${WRITE_HINT}`
+  return { decision: mode === 'blocken' && findings.length ? 'deny' : 'ask', reason }
 }
 
 // Programs that only print or search text: `echo "git push"` is not a git call.
