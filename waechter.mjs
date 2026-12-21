@@ -12,13 +12,28 @@ import { fileURLToPath } from 'node:url'
 // Built-in secret patterns (checked on added diff lines only)
 export const SECRET_PATTERNS = [
   ['Anthropic key', /sk-ant-[A-Za-z0-9_-]{20,}/],
-  ['OpenAI key', /sk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{32,}/],
+  ['OpenAI key', /(?<![A-Za-z0-9])sk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{32,}/], // not inside words/slugs like "disk-..."
+  ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
+  ['Stripe live key', /\b[sr]k_live_[A-Za-z0-9]{24,}/],
+  ['Google API key', /\bAIza[0-9A-Za-z_-]{35}/],
   ['ElevenLabs key', /\bsk_[a-f0-9]{40,}/],
   ['GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})/],
   ['AWS access key', /\bAKIA[0-9A-Z]{16}\b/],
   ['Twilio SID', /\bAC[a-f0-9]{32}\b/],
-  ['Private key block', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+  ['Private key block', /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/],
 ]
+
+// Recommended list for `"sensitiveFilePatterns": "default"`: whole files that should never be committed.
+export const SENSITIVE_FILE_DEFAULTS = [
+  '(^|/)\\.env(\\.(?!example|sample|template)[^/]*)?$',
+  '(^|/)id_(rsa|ed25519|ecdsa|dsa)$',
+  '\\.(pem|p12|pfx|keychain|kdbx)$',
+  '(^|/)\\.npmrc$',
+  '(^|/)\\.netrc$',
+  '(^|/)credentials\\.json$',
+]
+
+export const IGNORE_FILE = '.waechter-ignore'
 
 export const DEFAULT_CONFIG = {
   publicRepoPatterns: [], // regexes matched against the origin URL; matches get strict mode (deny)
@@ -31,6 +46,8 @@ export const DEFAULT_CONFIG = {
   requiredEmailPattern: 'noreply\\.github\\.com', // authors/committers in public repos must match
   maxDiffMegabytes: 20, // diffs/logs larger than this (or too slow to read) are not scanned silently: waechter asks
   skipScanPaths: [], // git globs (e.g. "**/package-lock.json", "**/*.min.js") excluded from the commit scan; opt-in, default scans everything
+  sensitiveFilePatterns: [], // regexes on staged file names (.env, id_rsa, *.pem ...); "default" = recommended list; [] = off
+  allowPaths: [], // regexes on the repo-relative path: findings in matching files are ignored (see also .waechter-ignore)
   writeCheck: 'aus', // Write/Edit check in public repos: 'aus' | 'warnen' (ask) | 'blocken' (deny)
   writeCheckIgnorePaths: [], // regexes on the repo-relative path (test fixtures etc.) that are never checked
   writeCheckMaxBytes: 1000000, // larger new content is skipped
@@ -55,7 +72,42 @@ export function buildPatterns(config, isPublic) {
   ]
 }
 
-export function scanDiff(diff, config, isPublic) {
+// Glob for .waechter-ignore: ** = any depth, * = within one folder, ? = one character; without "/" it matches in every folder.
+function globToRegex(glob) {
+  const g = glob.replace(/^\//, '')
+  let out = ''
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i]
+    if (c === '*' && g[i + 1] === '*') {
+      if (g[i + 2] === '/') { out += '(?:.*/)?'; i += 2 } else { out += '.*'; i += 1 }
+    } else if (c === '*') out += '[^/]*'
+    else if (c === '?') out += '[^/]'
+    else out += c.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp(`^${glob.includes('/') ? '' : '(?:.*/)?'}${out}$`, 'i')
+}
+
+/** Parses the text of .waechter-ignore: `glob` or `pattern:<Name>@<glob>`, `#` starts a comment. Returns [{ name, re }]. */
+export function parseIgnore(text) {
+  const entries = []
+  for (const raw of String(text ?? '').split('\n')) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const m = /^pattern:(.+?)@(.+)$/.exec(line)
+    entries.push(m ? { name: m[1].trim().toLowerCase(), re: globToRegex(m[2].trim()) } : { name: null, re: globToRegex(line) })
+  }
+  return entries
+}
+
+/** Entries from the config (`allowPaths`, any finding) plus parsed ignore-file entries. */
+export function allowList(config, ignoreText) {
+  const fromConfig = (config.allowPaths ?? []).map(s => ({ name: null, re: new RegExp(s, 'i') }))
+  return [...fromConfig, ...parseIgnore(ignoreText)]
+}
+
+const isAllowed = (allow, name, file) => allow.some(a => (!a.name || a.name === name.toLowerCase()) && a.re.test(file))
+
+export function scanDiff(diff, config, isPublic, allow = []) {
   const patterns = buildPatterns(config, isPublic)
   const findings = []
   let file = '?'
@@ -64,10 +116,18 @@ export function scanDiff(diff, config, isPublic) {
     if (!line.startsWith('+')) continue
     for (const [name, re] of patterns) {
       const entry = `${name} in ${file}`
-      if (re.test(line) && !findings.includes(entry)) findings.push(entry)
+      if (re.test(line) && !findings.includes(entry) && !isAllowed(allow, name, file)) findings.push(entry)
     }
   }
   return findings
+}
+
+/** Names of staged files (or, with -a / paths, working-tree changes) that match `sensitiveFilePatterns`. */
+export function sensitiveFiles(names, config, allow = []) {
+  const list = config.sensitiveFilePatterns === 'default' ? SENSITIVE_FILE_DEFAULTS : config.sensitiveFilePatterns
+  if (!Array.isArray(list) || !list.length) return []
+  const res = rx(list)
+  return names.filter(n => res.some(r => r.test(n)) && !isAllowed(allow, 'Sensitive file', n)).map(n => `Sensitive file: ${n}`)
 }
 
 export const ALLOW_MARKS = ['waechter:erlaubt', 'waechter:allow']
@@ -187,13 +247,40 @@ function checkCommit(args, repo, config) {
     if (more === TOO_BIG) return tooBig(config)
     diff += '\n' + more
   }
-  const findings = scanDiff(diff, config, repo.isPublic)
+  // Allow list comes from the committed version of the ignore file (an edit can only take effect after it was reviewed).
+  const ignoreText = git(ctx, ['show', `HEAD:${IGNORE_FILE}`])
+  const allow = allowList(config, typeof ignoreText === 'string' ? ignoreText : '')
+  const findings = scanDiff(diff, config, repo.isPublic, allow)
+  let ignoreChanged = false
+  {
+    const nameArgs = ['--name-only', '-z', '--diff-filter=ACMR', '--no-ext-diff']
+    const names = new Set()
+    const add = out => { if (typeof out === 'string') out.split('\0').filter(Boolean).forEach(n => names.add(n)) }
+    const staged = git(ctx, ['diff', '--cached', ...nameArgs])
+    if (staged === TOO_BIG) return tooBig(config)
+    add(staged)
+    if (opts.all || opts.paths.length) {
+      const limit = opts.all || !opts.paths.length ? [] : ['--', ...opts.paths]
+      const more = git(ctx, ['diff', 'HEAD', ...nameArgs, ...limit]) ?? git(ctx, ['diff', ...nameArgs, ...limit])
+      if (more === TOO_BIG) return tooBig(config)
+      add(more)
+    }
+    findings.push(...sensitiveFiles([...names], config, allow))
+    ignoreChanged = names.has(IGNORE_FILE)
+  }
   if (repo.isPublic) {
     for (const [what, name] of [['author', 'GIT_AUTHOR_IDENT'], ['committer', 'GIT_COMMITTER_IDENT']]) {
       const ident = gitStr(ctx, ['var', name]) ?? ''
       if (!emailOk(ident, config)) findings.push(`${what} does not match ${config.requiredEmailPattern}`)
     }
     if (opts.author?.includes('<') && !emailOk(opts.author, config)) findings.push(`--author does not match ${config.requiredEmailPattern}`)
+  }
+  if (ignoreChanged) {
+    // Changes to the allow list never pass silently, and never harder than a question: the user decides.
+    const text = `waechter: ${[...findings, `${IGNORE_FILE}: ignore list changed`].join('; ')}`
+    return repo.isPublic && findings.length
+      ? { decision: 'deny', reason: `${text}. Public repo, commit blocked.` }
+      : { decision: 'ask', reason: `${text}. Commit anyway?` }
   }
   if (!findings.length) return
   const text = `waechter: ${findings.join('; ')}`

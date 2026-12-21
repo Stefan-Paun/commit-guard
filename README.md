@@ -16,10 +16,17 @@ A dependency-free [Claude Code](https://claude.com/claude-code) `PreToolUse` hoo
 | 4 | GitHub token | built in |
 | 5 | AWS access key ID | built in |
 | 6 | Twilio SID | built in |
-| 7 | Private key block | built in |
-| 8 | Private email addresses | `privateEmailPatterns` |
-| 9 | Phone numbers | `phonePatterns` |
-| 10 | Private paths (public repos only) | `privatePathPatterns` |
+| 7 | Private key block (also PGP) | built in |
+| 8 | Slack token (`xox…`) | built in |
+| 9 | Stripe live key (`sk_live_`, `rk_live_`) | built in |
+| 10 | Google API key (`AIza…`) | built in |
+| 11 | Private email addresses | `privateEmailPatterns` |
+| 12 | Phone numbers | `phonePatterns` |
+| 13 | Private paths (public repos only) | `privatePathPatterns` |
+
+The OpenAI pattern ignores `sk-` inside words and slugs (`disk-encryption-…`).
+
+**Sensitive file names** (`sensitiveFilePatterns`, **off by default**): whole files that a content pattern misses. Staged names (with `-a` or paths: the changed files) are matched against regexes and reported as `Sensitive file: <path>` (deleted files are not). Set `"sensitiveFilePatterns": "default"` for the recommended list (`.env` and `.env.*` except `.example`/`.sample`/`.template`, `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`, `*.pem`, `*.p12`, `*.pfx`, `*.keychain`, `*.kdbx`, `.npmrc`, `.netrc`, `credentials.json`) or give your own regex list; `[]` switches it off.
 
 In a public repo it also requires the author to match `requiredEmailPattern` (default: GitHub `noreply` address).
 
@@ -40,6 +47,21 @@ Note that "unclear -> deny" in public repos also hits commands that are not git 
 Findings in a public repo are **denied**; in any other repo Claude Code **asks** you. If the hook itself fails, it asks.
 
 Limitations: it parses the command string (it never executes or evaluates anything), so `git add && git commit` in one command sees the old stage (run them separately); aliases and scripts that call git are not detected.
+
+## False positives (allow list)
+
+Fixtures with fake keys would block you again and again. Two ways to make exceptions, both for the **commit** check:
+
+- `allowPaths` in the config: list of regexes on the repo-relative path; findings in matching files are ignored.
+- `.waechter-ignore` in the repo root, one entry per line: a glob (`test/fixtures/**`; `**` any depth, `*` one folder, without `/` it matches in every folder) or `pattern:<Name>@<glob>` for one pattern only (`pattern:Twilio SID@docs/*.md`). `#` starts a comment.
+
+Safety: only the **committed** version of `.waechter-ignore` counts, and a commit that adds or changes it always asks (`ignore list changed`), so Claude cannot silence waechter unnoticed.
+
+```
+# .waechter-ignore
+test/fixtures/**
+pattern:Twilio SID@docs/*.md
+```
 
 ## Write check (optional)
 
@@ -71,7 +93,7 @@ Requires Node 18+. Clone this repo, then add to `~/.claude/settings.json`:
 
 ## Configure
 
-Copy `config.example.json` to `~/.config/waechter/config.json` (or point `WAECHTER_CONFIG` at it) and edit. All keys are optional (lists of regex strings, plus the boolean `blockForcePush`); without a config only the 7 built-in secret patterns run and no repo counts as public.
+Copy `config.example.json` to `~/.config/waechter/config.json` (or point `WAECHTER_CONFIG` at it) and edit. All keys are optional (lists of regex strings, plus the boolean `blockForcePush`); without a config only the 10 built-in secret patterns run and no repo counts as public.
 
 Large diffs: if the staged diff (or the push log) is bigger than `maxDiffMegabytes` (default 20) or git takes longer than 10 s, waechter does not pass silently but asks: "diff too large or too slow to scan, check manually". To keep big commits scannable, `skipScanPaths` (default empty, opt-in) takes git globs such as `**/package-lock.json` or `**/*.min.js` that are excluded from the commit scan. Skipped paths are not checked at all, so use it sparingly.
 

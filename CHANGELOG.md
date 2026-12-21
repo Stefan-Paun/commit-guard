@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- Secret patterns: Slack (`xox[abprs]-`), Stripe live (`sk_live_`/`rk_live_`), Google API (`AIza…`), PGP private key blocks; the OpenAI pattern no longer matches `sk-` inside words/slugs (`disk-…`).
+- `sensitiveFilePatterns` (default off; `"default"` = recommended list): staged file names such as `.env`, `id_rsa`, `*.pem` are findings.
+- `allowPaths` and `.waechter-ignore` (globs, `pattern:<Name>@<glob>`): exceptions for the commit scan. Only the committed ignore file counts; changing it always asks.
 - Shell parser (`shell.mjs`) and git argument parser (`gitargs.mjs`) replace the `git push|commit` regex.
 - `blockForcePush` (default `false`): deny `--force`, `-f`, `--force-with-lease`, `--force-if-includes` and `+ref` in public repos.
 - Push: refspecs are split into source and destination, both are checked against `blockedBranches` (`refs/heads/` removed, `+` recognised, `HEAD`/empty push = current branch); wildcard refspecs are denied in public repos; `--tags` commits are author-checked.
