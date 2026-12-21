@@ -123,3 +123,24 @@ test('Ignore-Datei neu anlegen im öffentlichen Repo: ask; mit echtem Fund bleib
   const s = repo(PUB, [['.waechter-ignore', 'a/**\n'], ['src/k.txt', fake.aws]])
   assert.equal(check(bash(s.dir), cfg)?.decision, 'deny')
 })
+
+test('hinzugefügte Zeile "++ b/<erlaubt>" schaltet den Dateinamen nicht um', () => {
+  const a = parseIgnore('test/fixtures/**')
+  const d = '+++ b/src/evil.txt\n@@ -0,0 +1,2 @@\n+++ b/test/fixtures/x\n+' + fake.aws
+  assert.deepEqual(scanDiff(d, cfg, false, a), ['AWS access key in src/evil.txt'])
+})
+test('Dateinamen mit Leerzeichen und Anführungszeichen passen auf Globs', () => {
+  const a = parseIgnore('sp ace/**\nq/**')
+  assert.equal(scanDiff('diff --git a/x b/x\n+++ b/sp ace/k.txt\t\n@@ -0,0 +1 @@\n+' + fake.aws, cfg, false, a).length, 0)
+  assert.equal(scanDiff('+++ "b/q/a\\"b.txt"\n@@ -0,0 +1 @@\n+' + fake.aws, cfg, false, a).length, 0)
+})
+test('Glob mit vielen ** hängt den Wächter nicht auf', () => {
+  const a = parseIgnore('**/**/**/**/**/**/**/**/**/**/b')
+  const t = Date.now()
+  scanDiff('+++ b/' + 'a/'.repeat(30) + 'c\n+' + fake.aws, cfg, false, a)
+  assert.ok(Date.now() - t < 1000)
+})
+test('Commit mit Leerzeichen im Dateinamen: Ignore-Eintrag greift', () => {
+  const r = repo(PUB, [['sp ace/k.txt', fake.aws]], { commit: [['.waechter-ignore', 'sp ace/**\n']] })
+  assert.equal(check(bash(r.dir), cfg), undefined)
+})

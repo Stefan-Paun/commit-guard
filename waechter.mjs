@@ -74,7 +74,9 @@ export function buildPatterns(config, isPublic) {
 
 // Glob for .waechter-ignore: ** = any depth, * = within one folder, ? = one character; without "/" it matches in every folder.
 function globToRegex(glob) {
-  const g = glob.replace(/^\//, '')
+  const g = glob.replace(/^\//, '').replace(/(\*\*\/)+/g, '**/')
+  // many "**" make the regex slow (ReDoS): such an entry matches nothing instead of hanging the hook
+  if (g.length > 300 || (g.match(/\*\*/g) ?? []).length > 4) return /(?!)/
   let out = ''
   for (let i = 0; i < g.length; i++) {
     const c = g[i]
@@ -107,12 +109,22 @@ export function allowList(config, ignoreText) {
 
 const isAllowed = (allow, name, file) => allow.some(a => (!a.name || a.name === name.toLowerCase()) && a.re.test(file))
 
+// "b/path", "b/path<TAB>" (names with spaces) or "\"b/pa\\\"th\"" (quoted names) -> repo-relative path
+function headerName(raw) {
+  let n = raw.replace(/\t.*$/, '')
+  if (n.startsWith('"') && n.endsWith('"') && n.length > 1) n = n.slice(1, -1).replace(/\\(["\\])/g, '$1')
+  return n.replace(/^[a-z]\//, '')
+}
+
 export function scanDiff(diff, config, isPublic, allow = []) {
   const patterns = buildPatterns(config, isPublic)
   const findings = []
   let file = '?'
+  let inHunk = false // an added line "++ b/x" looks like a "+++ b/x" header: headers only count outside hunks
   for (const line of diff.split('\n')) {
-    if (line.startsWith('+++ ')) { file = line.slice(6); continue }
+    if (line.startsWith('diff --git ')) { inHunk = false; continue }
+    if (line.startsWith('@@ ')) { inHunk = true; continue }
+    if (!inHunk && line.startsWith('+++ ')) { file = headerName(line.slice(4)); continue }
     if (!line.startsWith('+')) continue
     for (const [name, re] of patterns) {
       const entry = `${name} in ${file}`
@@ -166,7 +178,7 @@ const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_AUTHOR_NAME', 'GIT_AUT
 // Keys of `git -c key=value` that are passed on to waechter's own git calls (identity, URL rewriting).
 const SAFE_CONFIG = /^(user|author|committer|url|remote)\./i
 // Set in every own git call: no fsmonitor command, no hooks.
-const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
+const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotepath=off']
 // Environment variables that make git start other programs or add config; removed for own git calls.
 const DANGEROUS_ENV = /^(GIT_EXTERNAL_DIFF|GIT_PAGER|PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|GIT_DIFF_OPTS|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_.*|GIT_CONFIG_VALUE_.*|GIT_CONFIG_SYSTEM|GIT_CONFIG|GIT_TRACE.*|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_ATTR_SOURCE)$/
 
