@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, symlinkSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -103,4 +103,27 @@ test('hook still checks when started through a symlinked directory', () => {
   const env = { ...process.env, WAECHTER_CONFIG: '', XDG_CONFIG_HOME: join(link, 'none') }
   const out = execFileSync(process.execPath, [join(link, 'waechter.mjs')], { input, env, encoding: 'utf8' })
   assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, 'ask')
+})
+
+const json = f => JSON.parse(readFileSync(join(root, f), 'utf8'))
+
+test('plugin manifest has the required fields and the package version', () => {
+  const plugin = json('.claude-plugin/plugin.json')
+  for (const k of ['name', 'version', 'description', 'homepage', 'repository', 'license', 'keywords']) assert.ok(plugin[k], k)
+  assert.equal(plugin.version, json('package.json').version)
+  const market = json('.claude-plugin/marketplace.json')
+  assert.ok(market.name && market.owner?.name)
+  assert.equal(market.plugins[0].name, plugin.name)
+  assert.equal(market.plugins[0].source, './')
+})
+
+test('plugin hook is synchronous, points at an existing file and covers all checked tools', () => {
+  const [entry] = json('hooks/hooks.json').hooks.PreToolUse
+  for (const tool of ['Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit']) assert.match(tool, new RegExp(`^(${entry.matcher})$`))
+  const [hook] = entry.hooks
+  assert.equal(hook.type, 'command')
+  assert.equal(hook.command, 'node')
+  assert.ok(!hook.async, 'an async hook cannot block')
+  assert.equal(hook.args.length, 1)
+  assert.ok(existsSync(hook.args[0].replace('${CLAUDE_PLUGIN_ROOT}', root)))
 })

@@ -1,0 +1,19 @@
+{
+  "description": "waechter: check git commit/push (and, if writeCheck is on, file writes)",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/waechter.mjs"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -30,6 +30,25 @@ Matcher: `"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit"`.
 
 ## Installation
 
+Benötigt Node 18+ (`node` im `PATH`).
+
+### Als Plugin
+
+In Claude Code:
+
+```
+/plugin marketplace add Stefan-Paun/commit-guard
+/plugin install waechter@waechter
+```
+
+Danach Claude Code neu starten (oder `/reload-plugins`) und mit `/hooks` prüfen, ob der `PreToolUse`-Hook erscheint. Der Matcher des Plugins enthält bereits `Write|Edit|MultiEdit|NotebookEdit`, für die Schreibprüfung genügt also `writeCheck` in der Konfiguration; solange er auf `aus` steht (Standard), gehen Schreibzugriffe unverändert durch. Eine Ausnahme: Lässt sich die Konfigurationsdatei nicht lesen, fragt der Wächter auch bei Schreibzugriffen nach.
+
+Die Konfiguration gehört **nicht** zum Plugin: Sie bleibt unter `~/.config/waechter/config.json`. Wer den Hook vorher von Hand eingetragen hat, entfernt diesen Eintrag aus `settings.json`, sonst wird jeder Befehl doppelt geprüft.
+
+Das Plugin übergibt den Skriptpfad über `args`; dafür braucht es ein aktuelles Claude Code. Zeigt `/hooks` den Befehl ohne Pfad, Claude Code aktualisieren oder den Weg von Hand nehmen.
+
+### Von Hand
+
 Repo klonen und in `~/.claude/settings.json` einen `PreToolUse`-Hook mit Matcher `Bash` eintragen, der `node $HOME/pfad/zu/waechter/waechter.mjs` aufruft (Beispiel siehe `README.md`).
 
 ### Windows
