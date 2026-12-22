@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Started through a symlinked path, the hook did nothing and let every command pass.
+
 ### Added
 - Shell parser (`shell.mjs`) and git argument parser (`gitargs.mjs`) replace the `git push|commit` regex.
 - `blockForcePush` (default `false`): deny `--force`, `-f`, `--force-with-lease`, `--force-if-includes` and `+ref` in public repos.
