@@ -1,0 +1,14 @@
+{
+  "name": "waechter",
+  "description": "Claude Code PreToolUse hook that checks git commit/push for secrets, private emails and risky branches",
+  "owner": {
+    "name": "Stefan-Paun"
+  },
+  "plugins": [
+    {
+      "name": "waechter",
+      "source": "./",
+      "description": "Claude Code PreToolUse hook that checks git commit/push for secrets, private emails and risky branches"
+    }
+  ]
+}

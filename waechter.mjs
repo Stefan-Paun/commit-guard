@@ -418,7 +418,13 @@ export function check(input, config) {
   return worst
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Node resolves symlinks for import.meta.url but not for argv[1]. Comparing the raw paths would make
+// the hook exit silently (everything passes) when started through a link, e.g. a symlinked ~/.claude.
+const startedDirectly = () => {
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)) } catch { return false }
+}
+
+if (startedDirectly()) {
   let verdict
   try {
     const input = JSON.parse(readFileSync(0, 'utf8'))

@@ -54,7 +54,26 @@ Matcher for the hook: `"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit"`.
 
 ## Install
 
-Requires Node 18+. Clone this repo, then add to `~/.claude/settings.json`:
+Requires Node 18+ (`node` on your `PATH`).
+
+### As a plugin
+
+In Claude Code:
+
+```
+/plugin marketplace add Stefan-Paun/commit-guard
+/plugin install waechter@waechter
+```
+
+Then restart Claude Code (or run `/reload-plugins`) and check with `/hooks` that the `PreToolUse` hook is listed. The plugin's matcher already includes `Write|Edit|MultiEdit|NotebookEdit`, so the [write check](#write-check-optional) only needs `writeCheck` in the config; while it is `aus` (default), writes pass untouched. One exception: if the config file cannot be parsed, waechter asks on writes as well as on commands.
+
+The config is **not** part of the plugin: it stays in `~/.config/waechter/config.json` (see [Configure](#configure)). If you installed the hook by hand before, remove that `settings.json` entry, otherwise every command is checked twice.
+
+Updates arrive only when the version in `.claude-plugin/plugin.json` changes: run `/plugin marketplace update waechter`, then update the plugin in `/plugin`.
+
+### Manually
+
+Clone this repo, then add to `~/.claude/settings.json`:
 
 ```json
 {
