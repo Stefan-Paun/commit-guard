@@ -69,7 +69,7 @@ Then restart Claude Code (or run `/reload-plugins`) and check with `/hooks` that
 
 The config is **not** part of the plugin: it stays in `~/.config/waechter/config.json` (see [Configure](#configure)). If you installed the hook by hand before, remove that `settings.json` entry, otherwise every command is checked twice.
 
-The plugin form of the hook passes the script path via `args`, which needs a current Claude Code. If `/hooks` shows the command without the path, update Claude Code or use the manual way.
+Updates arrive only when the version in `.claude-plugin/plugin.json` changes: run `/plugin marketplace update waechter`, then update the plugin in `/plugin`.
 
 ### Manually
 

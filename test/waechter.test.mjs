@@ -122,8 +122,9 @@ test('plugin hook is synchronous, points at an existing file and covers all chec
   for (const tool of ['Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit']) assert.match(tool, new RegExp(`^(${entry.matcher})$`))
   const [hook] = entry.hooks
   assert.equal(hook.type, 'command')
-  assert.equal(hook.command, 'node')
+  // shell form on purpose: Claude Code versions without `args` support would run a bare `node` and check nothing
+  assert.equal(hook.args, undefined)
+  const [, script] = hook.command.match(/^node "(.+)"$/)
   assert.ok(!hook.async, 'an async hook cannot block')
-  assert.equal(hook.args.length, 1)
-  assert.ok(existsSync(hook.args[0].replace('${CLAUDE_PLUGIN_ROOT}', root)))
+  assert.ok(existsSync(script.replace('${CLAUDE_PLUGIN_ROOT}', root)))
 })

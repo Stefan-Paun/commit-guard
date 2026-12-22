@@ -45,7 +45,7 @@ Danach Claude Code neu starten (oder `/reload-plugins`) und mit `/hooks` prüfen
 
 Die Konfiguration gehört **nicht** zum Plugin: Sie bleibt unter `~/.config/waechter/config.json`. Wer den Hook vorher von Hand eingetragen hat, entfernt diesen Eintrag aus `settings.json`, sonst wird jeder Befehl doppelt geprüft.
 
-Das Plugin übergibt den Skriptpfad über `args`; dafür braucht es ein aktuelles Claude Code. Zeigt `/hooks` den Befehl ohne Pfad, Claude Code aktualisieren oder den Weg von Hand nehmen.
+Updates kommen erst an, wenn sich die Version in `.claude-plugin/plugin.json` ändert: `/plugin marketplace update waechter` ausführen, dann das Plugin in `/plugin` aktualisieren.
 
 ### Von Hand
 
