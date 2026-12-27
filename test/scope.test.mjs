@@ -73,3 +73,33 @@ test('diff.relative=true in the git config does not hide files outside the subfo
   stage(e, '.env', 'fine')
   assert.match(run('cd sub && git commit -m x', e, { ...cfg, sensitiveFilePatterns: 'default' })?.reason ?? '', /Sensitive file: \.env/)
 })
+test('skipScanPaths: a leading slash or an unusable entry never switches the scan off', () => {
+  const d = mk(PUBLIC)
+  stage(d, 'top.txt', 'key ' + fakeKey)
+  for (const glob of ['/dist/**', '../x/**', '', '  ', '/', '//']) {
+    assert.equal(decision('git commit -m x', d, skip(glob)), 'deny', JSON.stringify(glob))
+    assert.equal(decision('cd sub && git commit -m x', d, skip(glob)), 'deny', JSON.stringify(glob))
+  }
+  const e = mk(PUBLIC)
+  stage(e, 'dist/x.js', 'key ' + fakeKey)
+  assert.equal(run('git commit -m x', e, skip('/dist/**')), undefined, 'a leading slash means the top of the repo, like in .gitignore')
+})
+test('a diff that git cannot produce asks, and findings from the readable part still count', () => {
+  const d = mk(PUBLIC)
+  assert.equal(run('git commit -m x', d), undefined)
+  const outside = `git commit -m x ${join(root, 'outside.txt')}` // git: "is outside repository"
+  assert.equal(decision(outside, d), 'ask')
+  assert.match(run(outside, d).reason, /could not read the diff/)
+  stage(d, 'top.txt', 'key ' + fakeKey)
+  assert.equal(decision(outside, d), 'deny')
+  writeFileSync(join(d, '.git', 'index'), 'broken')
+  assert.equal(decision('git commit -m x', d), 'ask')
+})
+test('first commit with -a and with paths does not count as unreadable', () => {
+  const d = join(root, String(++counter))
+  mkdirSync(d)
+  g(d, 'init', '-q', '-b', 'main')
+  g(d, 'remote', 'add', 'origin', PRIVATE)
+  stage(d, 'a.txt', 'fine')
+  for (const cmd of ['git commit -m x', 'git commit -am x', 'git commit -m x a.txt']) assert.equal(run(cmd, d, skip('**/*.min.js')), undefined, cmd)
+})

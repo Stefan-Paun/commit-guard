@@ -292,24 +292,31 @@ function findingRule(finding) {
   return 'geheimnis'
 }
 
+/** `skipScanPaths` entry as a glob from the top of the repo; '' = names nothing. */
+export const skipGlob = g => String(g ?? '').trim().replace(/^\/+/, '')
+
 const emailOk = (text, config) => new RegExp(config.requiredEmailPattern, 'i').test(text)
 
 function checkCommit(args, repo, config) {
   const opts = parseCommitArgs(args)
   const ctx = repo.ctx
   // `top`: git commits the whole index, so the scan must not depend on the folder the command runs in
-  const skips = (config.skipScanPaths ?? []).map(g => `:(top,exclude,glob)${g}`)
+  // An empty glob would exclude everything; a leading slash (as in .gitignore) would match nothing.
+  const skips = (config.skipScanPaths ?? []).map(skipGlob).filter(Boolean).map(g => `:(top,exclude,glob)${g}`)
   const tail = skips.length ? ['--', ':/', ...skips] : []
   const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U0']
-  let diff = git(ctx, ['diff', '--cached', ...DIFF, ...tail]) ?? ''
-  if (diff === TOO_BIG) return tooBig(config)
+  const cached = git(ctx, ['diff', '--cached', ...DIFF, ...tail])
+  if (cached === TOO_BIG) return tooBig(config)
+  let unreadable = cached === undefined // a git error is not an empty diff
+  let diff = cached ?? ''
   if (opts.all || opts.paths.length) {
     // -a: everything tracked; with paths: those files as they are in the working tree
     const limit = opts.all || !opts.paths.length ? tail : ['--', ...opts.paths, ...skips]
     const head = git(ctx, ['diff', 'HEAD', ...DIFF, ...limit])
-    const more = head ?? git(ctx, ['diff', ...DIFF, ...limit]) ?? '' // no HEAD yet: plain diff
+    const more = head ?? git(ctx, ['diff', ...DIFF, ...limit]) // no HEAD yet: plain diff
     if (more === TOO_BIG) return tooBig(config)
-    diff += '\n' + more
+    if (more === undefined) unreadable = true
+    else diff += '\n' + more
   }
   // Allow list comes from the committed version of the ignore file (an edit can only take effect after it was reviewed).
   const ignoreText = git(ctx, ['show', `HEAD:${IGNORE_FILE}`])
@@ -340,12 +347,12 @@ function checkCommit(args, repo, config) {
     if (opts.author?.includes('<') && !emailOk(opts.author, config)) findings.push(`--author does not match ${config.requiredEmailPattern}`)
   }
   const entropy = entropyFindings(config, o => scanEntropyDiff(diff, o), allow)
-  // Changes to the allow list never pass silently, and never harder than a question: the user decides.
-  const parts = [...findings, ...(ignoreChanged ? [`${IGNORE_FILE}: ignore list changed`] : []), listed([...entropy.hard, ...entropy.soft])].filter(Boolean)
+  // Changes to the allow list and unreadable diffs never pass silently, and never harder than a question: the user decides.
+  const parts = [...findings, ...(unreadable ? ['could not read the diff, so its content is unchecked'] : []), ...(ignoreChanged ? [`${IGNORE_FILE}: ignore list changed`] : []), listed([...entropy.hard, ...entropy.soft])].filter(Boolean)
   findings.push(...entropy.hard)
   if (!parts.length) return
   const text = `waechter: ${parts.join('; ')}`
-  const rule = findingRule(findings[0] ?? (ignoreChanged ? IGNORE_FILE : 'entropy'))
+  const rule = !findings.length && unreadable ? 'diff-unlesbar' : findingRule(findings[0] ?? (ignoreChanged ? IGNORE_FILE : 'entropy'))
   if (!findings.length) return { decision: 'ask', rule, reason: `${text}. Commit anyway?` }
   return repo.isPublic
     ? { decision: 'deny', rule, reason: `${text}. Public repo, commit blocked.` }

@@ -1,7 +1,8 @@
 // Pure helpers for `waechter init` and `waechter doctor`: merging the hook entry into a
 // Claude Code settings object, removing it again, a small line diff and config validation.
 // No file system access here, so everything is testable with plain objects.
-import { DEFAULT_CONFIG } from './waechter.mjs'
+import { posix } from 'node:path'
+import { DEFAULT_CONFIG, skipGlob } from './waechter.mjs'
 
 export const DEFAULT_MATCHER = 'Bash'
 export const WRITE_MATCHER = 'Bash|Write|Edit|MultiEdit|NotebookEdit'
@@ -161,6 +162,11 @@ export function validateConfig(config) {
       if (!Array.isArray(value)) { errors.push(`${key}: must be a list of strings`); continue }
       value.forEach((s, i) => {
         if (typeof s !== 'string') { errors.push(`${key}[${i}]: must be a string`); return }
+        if (key === 'skipScanPaths') {
+          const glob = skipGlob(s)
+          if (!glob) errors.push(`${key}[${i}]: is empty (it is ignored)`)
+          else if (/^\.\.(\/|$)/.test(posix.normalize(glob))) errors.push(`${key}[${i}]: points outside the repo; write it from the top of the repo, e.g. "dist/**"`)
+        }
         if (!REGEX_LISTS.includes(key)) return
         try { new RegExp(s, 'i') } catch (e) { errors.push(`${key}[${i}]: invalid regex (${e.message})`) }
       })

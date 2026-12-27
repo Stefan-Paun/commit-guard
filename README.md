@@ -234,7 +234,7 @@ Each entry is a regex that is searched in the URL of `origin` (`git remote get-u
 
 All other keys are optional. [`config.example.json`](config.example.json) shows every one of them; take over only the keys you need, because its values are placeholders and it switches on `sensitiveFilePatterns`, which is off by default. Most keys are lists of regex strings, the others are switches (`true`/`false`), numbers or single strings; `waechter doctor` reports wrong types. Without a config only the 10 built-in secret patterns run and no repo counts as public.
 
-Large diffs: if the staged diff (or the push log) is bigger than `maxDiffMegabytes` (default 20) or git takes longer than 10 s, waechter does not pass silently but asks: "diff too large or too slow to scan, check manually". To keep big commits scannable, `skipScanPaths` (default empty, opt-in) takes git globs such as `**/package-lock.json` or `**/*.min.js` that are excluded from the commit scan. Skipped paths are not checked at all, so use it sparingly.
+Large diffs: if the staged diff (or the push log) is bigger than `maxDiffMegabytes` (default 20) or git takes longer than 10 s, waechter does not pass silently but asks: "diff too large or too slow to scan, check manually". To keep big commits scannable, `skipScanPaths` (default empty, opt-in) takes git globs such as `**/package-lock.json` or `**/*.min.js` that are excluded from the commit scan. The globs count from the top of the repo, wherever the commit runs. If git cannot produce the diff at all, waechter asks as well. Skipped paths are not checked at all, so use it sparingly.
 
 ### Windows
 

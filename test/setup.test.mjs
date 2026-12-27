@@ -142,6 +142,11 @@ test('validateConfig: valid example passes, every field is checked', () => {
   assert.deepEqual(validateConfig([]).errors.length, 1)
 })
 
+test('validateConfig: skipScanPaths entries that cannot name a file in the repo', () => {
+  const { errors } = validateConfig({ skipScanPaths: ['', ' ', '/', '../x/**', 'a/../../x', 'dist/**', '/dist/**', '**/*.min.js', '..name'] })
+  assert.deepEqual(errors.map(e => e.split(':')[0]), [0, 1, 2, 3, 4].map(i => `skipScanPaths[${i}]`))
+})
+
 test('validateConfig: sensitiveFilePatterns and allowPaths', () => {
   assert.deepEqual(validateConfig({ sensitiveFilePatterns: 'default', allowPaths: ['^test/'] }), { errors: [], warnings: [] })
   assert.deepEqual(validateConfig({ sensitiveFilePatterns: [] }).errors, [])
