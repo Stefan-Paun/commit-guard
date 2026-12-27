@@ -40,6 +40,9 @@ test('private repo, no repo, unknown file outside: nothing happens', () => {
 test('file in not-yet-existing folder of a public repo is still checked', () => {
   assert.equal(check(write(pub(), 'neu/tief/a.js', KEY), cfg())?.decision, 'deny')
 })
+test('a name that only starts with two dots is inside the repo', () => {
+  assert.equal(check(write(pub(), '..secret.js', KEY), cfg())?.decision, 'deny')
+})
 test('git-ignored file is allowed, tracked-style file is not', () => {
   const d = pub()
   assert.equal(check(write(d, '.env', 'K=' + KEY), cfg()), undefined)

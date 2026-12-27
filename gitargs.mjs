@@ -1,6 +1,6 @@
 // gitargs.mjs: pure helpers that understand git command lines (as produced by shell.mjs).
 // No I/O, no git calls: they only interpret words.
-import { isAbsolute, join, normalize } from 'node:path'
+import { posix, win32 } from 'node:path'
 
 const GLOBAL_WITH_ARG = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source'])
 const GLOBAL_FLAGS = new Set([
@@ -63,7 +63,8 @@ export function nativePath(p, platform = process.platform) {
 /** Joins like the shell would: absolute paths win, relative ones hang off `base`. */
 export function resolveFrom(base, p, platform = process.platform) {
   const q = nativePath(p, platform)
-  return normalize(isAbsolute(q) ? q : join(base, q))
+  const path = platform === 'win32' ? win32 : posix
+  return path.normalize(path.isAbsolute(q) ? q : path.join(base, q))
 }
 
 /**
