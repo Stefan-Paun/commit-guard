@@ -70,6 +70,9 @@ test('gitContext: -C chains and absolute paths', () => {
 test('resolveFrom: absolute vs relative and Windows paths', () => {
   assert.equal(resolveFrom('/w', '/abs/x', 'linux'), '/abs/x')
   assert.equal(resolveFrom('/w', 'rel', 'linux'), '/w/rel')
+  assert.equal(resolveFrom('C:\\w', 'rel', 'win32'), 'C:\\w\\rel')
+  assert.equal(resolveFrom('C:\\w', '/d/x', 'win32'), 'D:\\x')
+  assert.equal(resolveFrom('C:\\w', 'D:/x', 'win32'), 'D:\\x')
   assert.equal(nativePath('/c/Users/x', 'win32'), 'C:\\Users\\x')
   assert.equal(nativePath('/c', 'win32'), 'C:\\')
   assert.equal(nativePath('/c/Users/x', 'linux'), '/c/Users/x')

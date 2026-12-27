@@ -159,7 +159,7 @@ test('very deep nesting does not crash', () => {
 })
 
 // trackDirs
-const dirs = (src, cwd = '/w') => trackDirs(parseShell(src, { home: '/h' }).commands, cwd, { home: '/h' }).map(c => `${c.name}@${c.dir}`)
+const dirs = (src, cwd = '/w') => trackDirs(parseShell(src, { home: '/h' }).commands, cwd, { home: '/h', platform: 'linux' }).map(c => `${c.name}@${c.dir}`)
 test('cd is followed and composed', () => {
   assert.deepEqual(dirs('git push'), ['git@/w'])
   assert.deepEqual(dirs('cd a && git push'), ['cd@/w', 'git@/w/a'])
@@ -168,6 +168,11 @@ test('cd is followed and composed', () => {
   assert.deepEqual(dirs('cd ~/x && git push'), ['cd@/w', 'git@/h/x'])
   assert.deepEqual(dirs('cd && git push'), ['cd@/w', 'git@/h'])
   assert.deepEqual(dirs("cd 'my dir' && git push"), ['cd@/w', 'git@/w/my dir'])
+})
+test('cd understands Git Bash paths on Windows', () => {
+  const win = src => trackDirs(parseShell(src).commands, 'C:\\w', { platform: 'win32' }).at(-1).dir
+  assert.equal(win('cd /d/repo && git push'), 'D:\\repo')
+  assert.equal(win('cd a && git push'), 'C:\\w\\a')
 })
 test('cd inside a subshell does not leak', () => {
   assert.deepEqual(dirs('(cd a && git push); git commit'), ['cd@/w', 'git@/w/a', 'git@/w'])
