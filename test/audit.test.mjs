@@ -266,7 +266,8 @@ test('report arguments', () => {
   assert.deepEqual(parseArgs([]).options, { tage: 7, repo: undefined, format: 'text', leeren: false, hilfe: false })
   assert.deepEqual(parseArgs(['--tage', '30', '--repo', 'x', '--format=json']).options, { tage: 30, repo: 'x', format: 'json', leeren: false, hilfe: false })
   assert.equal(parseArgs(['--leeren']).options.leeren, true)
-  for (const bad of [['--tage'], ['--tage', '-1'], ['--tage', 'x'], ['--format', 'html'], ['--repo'], ['--was'], ['--leeren=1']]) assert.ok(parseArgs(bad).error, bad.join(' '))
+  assert.deepEqual(parseArgs(['--days=30', '--clear']), parseArgs(['--tage', '30', '--leeren']), 'English names mean the same')
+  for (const bad of [['--tage'], ['--tage', '-1'], ['--tage', 'x'], ['--days', 'x'], ['--clear=1'], ['--format', 'html'], ['--repo'], ['--was'], ['--leeren=1']]) assert.ok(parseArgs(bad).error, bad.join(' '))
 })
 
 test('runReport: json from the log, --leeren, errors', () => {

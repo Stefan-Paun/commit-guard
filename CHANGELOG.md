@@ -30,3 +30,4 @@
 - Commit: `-a` is found inside flag clusters only when it is a flag (not in a message), `git commit <paths>` scans those files' working-tree content, `-c user.email=`, `GIT_AUTHOR_EMAIL=`, `--author=` are checked, the committer address is checked too, `-a` also works before the first commit.
 - Push: if the commits to push cannot be read, waechter asks instead of silently passing.
 - `npm test` now runs all test files.
+- `waechter init`/`doctor`: hints name the full command (`node "…/waechter.mjs" init`), which also works from a clone. `waechter report` also accepts `--days` and `--clear` for `--tage` and `--leeren`.
