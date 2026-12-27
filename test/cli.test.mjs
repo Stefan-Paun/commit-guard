@@ -165,6 +165,7 @@ test('scriptFromCommand', () => {
   assert.equal(scriptFromCommand('node /a/waechter.mjs'), '/a/waechter.mjs')
   assert.equal(scriptFromCommand('node $UNKNOWN/waechter.mjs'), null)
   assert.equal(scriptFromCommand('npx waechter'), null)
+  assert.equal(scriptFromCommand('node "%USERPROFILE%/tools/waechter.mjs"', { USERPROFILE: '/u' }), null, 'only cmd.exe expands %VAR%')
 })
 
 // A folder with a working install: settings with the hook, a valid config.
@@ -229,6 +230,28 @@ test('doctor finds a script path that does not exist', () => {
   assert.equal(status(checks, 'script'), 'fail')
   assert.equal(status(checks, 'selftest'), 'ok', 'falls back to testing this copy')
   assert.match(checks.find(c => c.name === 'selftest').message, /this copy/)
+})
+
+test('doctor rejects a hook command with %VAR%: Git Bash and PowerShell do not expand it', () => {
+  const home = temp()
+  mkdirSync(join(home, 'cg'))
+  writeFileSync(join(home, 'cg', 'waechter.mjs'), '') // the file is there, but the hook command would not find it
+  const { ziel, cfg } = installed('node "%USERPROFILE%/cg/waechter.mjs"')
+  const r = run(['doctor', '--ziel', ziel], home, { WAECHTER_CONFIG: cfg })
+  assert.equal(r.code, 1, r.out)
+  assert.match(r.out, /✗ .*%USERPROFILE%[\s\S]*Fix: .*\$HOME/)
+  assert.doesNotMatch(r.out, /self-test of the installed hook|All good/)
+})
+
+test('README: no hook command uses %VAR%', () => {
+  for (const file of ['README.md', 'README.de.md']) {
+    const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    assert.doesNotMatch(text, /node \\?"?%\w+%/, file)
+    const commands = [...text.matchAll(/```json\r?\n([\s\S]*?)```/g)].map(m => JSON.parse(m[1]))
+      .flatMap(json => json.hooks?.PreToolUse ?? []).flatMap(g => g.hooks.map(h => h.command))
+    assert.ok(commands.length, file)
+    for (const c of commands) assert.match(c, /^node "?\$HOME\//, file)
+  }
 })
 
 test('doctor finds an invalid config and reports unknown fields as a warning', () => {

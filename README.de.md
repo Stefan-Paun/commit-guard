@@ -172,7 +172,7 @@ Repo klonen und in `~/.claude/settings.json` einen `PreToolUse`-Hook mit Matcher
 
 ### Windows
 
-Claude Code führt Bash-Befehle unter Windows über Git Bash aus, der Zerleger liest daher POSIX-Syntax. Windows-Pfade in Anführungszeichen setzen (`git -C "C:\work\repo" push`) oder Git-Bash-Schreibweise (`/c/work/repo`) nutzen. Hook in `%USERPROFILE%\.claude\settings.json`: Befehl `node "%USERPROFILE%\tools\commit-guard\waechter.mjs"` ([JSON-Beispiel](README.md#windows)). Standard-Konfiguration: `%USERPROFILE%\.config\waechter\config.json`.
+Claude Code führt Bash-Befehle unter Windows über Git Bash aus, der Zerleger liest daher POSIX-Syntax. Windows-Pfade in Anführungszeichen setzen (`git -C "C:\work\repo" push`) oder Git-Bash-Schreibweise (`/c/work/repo`) nutzen. `waechter init` trägt den Hook mit vollem Pfad ein. Von Hand in `%USERPROFILE%\.claude\settings.json`: Befehl `node "$HOME/tools/commit-guard/waechter.mjs"` ([JSON-Beispiel](README.md#windows)). Im Befehl `$HOME` nehmen: `%USERPROFILE%` ersetzt nur cmd.exe, Claude Code startet Hooks aber über Git Bash oder PowerShell. Standard-Konfiguration: `%USERPROFILE%\.config\waechter\config.json`.
 
 ## Konfiguration
 

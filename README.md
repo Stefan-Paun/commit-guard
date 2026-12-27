@@ -238,7 +238,7 @@ Large diffs: if the staged diff (or the push log) is bigger than `maxDiffMegabyt
 
 ### Windows
 
-Claude Code runs Bash commands through Git Bash on Windows, so the parser reads POSIX shell syntax. Quote Windows paths (`git -C "C:\work\repo" push`) or use Git-Bash style (`/c/work/repo`, converted automatically). Hook entry in `%USERPROFILE%\.claude\settings.json`:
+Claude Code runs Bash commands through Git Bash on Windows, so the parser reads POSIX shell syntax. Quote Windows paths (`git -C "C:\work\repo" push`) or use Git-Bash style (`/c/work/repo`, converted automatically). `waechter init` writes the hook entry with the full path. By hand, in `%USERPROFILE%\.claude\settings.json` (use `$HOME` in the command: `%USERPROFILE%` is only expanded by cmd.exe, and Claude Code runs hooks through Git Bash or PowerShell):
 
 ```json
 {
@@ -246,7 +246,7 @@ Claude Code runs Bash commands through Git Bash on Windows, so the parser reads 
     "PreToolUse": [
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "node \"%USERPROFILE%\\tools\\commit-guard\\waechter.mjs\"" }]
+        "hooks": [{ "type": "command", "command": "node \"$HOME/tools/commit-guard/waechter.mjs\"" }]
       }
     ]
   }

@@ -8,6 +8,7 @@
 - If git cannot produce the diff, waechter asks instead of treating it as empty.
 - `git push` without a remote is checked against the remote git would use (`branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, the only remote, `origin`), and push URLs (`pushurl`) count, also for `origin`.
 - A commit or push in a folder that does not exist yet when the hook runs (`mkdir x && cd x && git commit`, a fresh `git worktree add`, a typo in `cd`) used to pass unchecked. It is unclear now: deny in a public repo, ask otherwise. Run the commit or push as its own command.
+- Windows: the README example for `settings.json` used `%USERPROFILE%`, which neither Git Bash nor PowerShell expands, so the hook never started. It uses `$HOME` now, and `waechter doctor` reports `%VAR%` in the hook command as an error instead of expanding it. If you copied the old example, change it.
 
 ## 0.2.0
 

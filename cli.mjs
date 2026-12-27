@@ -191,15 +191,14 @@ export async function init(opts, io, env = process.env) {
   return 0
 }
 
-/** Path to the script from a hook command, with $HOME, ~ and %USERPROFILE% expanded; null if unknown. */
-export function scriptFromCommand(command, env = process.env) {
+/** Path to the script from a hook command, with $HOME and ~ expanded; null if unknown. %VAR% stays unknown: only cmd.exe expands it, and Claude Code runs hooks through sh, Git Bash or PowerShell. */
+export function scriptFromCommand(command) {
   const m = command.match(/"([^"]*waechter\.mjs)"|'([^']*waechter\.mjs)'|(\S*waechter\.mjs)/)
   if (!m) return null
   const home = homedir()
   let p = (m[1] ?? m[2] ?? m[3])
     .replace(/^~(?=[/\\])/, home)
     .replace(/\$\{HOME\}|\$HOME\b/g, home)
-    .replace(/%USERPROFILE%/gi, env.USERPROFILE || home)
   if (/[$%]/.test(p)) return null
   return isAbsolute(p) ? p : null
 }
@@ -314,8 +313,11 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
         add('matcher', 'warn', `writeCheck is "${ws}", but the hook matcher does not cover Write/Edit`, 'Use the matcher "Bash|Write|Edit|MultiEdit|NotebookEdit".')
       }
       const cmd = forBash[0].command
-      script = scriptFromCommand(cmd, env)
-      if (!script) {
+      script = scriptFromCommand(cmd)
+      const cmdVar = cmd.match(/%\w+%/)?.[0]
+      if (!script && cmdVar) {
+        add('script', 'fail', `the hook cannot start: ${cmdVar} in "${cmd}" is only expanded by cmd.exe, but Claude Code runs hooks through Git Bash or PowerShell`, `Write the full path or use $HOME, e.g. node "$HOME/tools/commit-guard/waechter.mjs"; or run: ${SELF} init --entfernen, then: ${SELF} init`)
+      } else if (!script) {
         add('script', 'warn', `cannot tell which file "${cmd}" runs`, 'Use the form node "/full/path/to/waechter.mjs" so it can be checked.')
       } else if (!existsSync(script)) {
         add('script', 'fail', `${script} does not exist`, `Correct the path in settings.json, or run: ${SELF} init --entfernen, then: ${SELF} init`)
