@@ -40,6 +40,7 @@ Ohne Konfiguration gilt jedes Repo als privat: Bei einem Schlüssel im Diff frag
 
 - **Die Push-Prüfung liest keinen Inhalt.** Sie sieht Branches, Optionen und Autor-Adressen an. Ein Schlüssel, der schon in einem Commit steckt, etwa in einem von Hand gemachten, geht beim Push durch.
 - `git add … && git commit …` in einem Befehl wird gegen den Stand *vor* dem `add` geprüft, ein dort hinzugefügter Schlüssel wird also übersehen. Claude die beiden Befehle getrennt ausführen lassen.
+- **Befehle aus dem [PowerShell-Werkzeug](https://code.claude.com/docs/en/tools-reference#powershell-tool) von Claude Code werden nicht geprüft**, nur Bash-Befehle. Unter Windows ist dieses Werkzeug meist an: siehe [Windows](#windows).
 
 ## Was geprüft wird
 
@@ -147,7 +148,7 @@ node commit-guard/waechter.mjs doctor   # prüft alles und macht einen Selbsttes
 - `waechter init --entfernen` (`--remove`) nimmt genau den eigenen Eintrag wieder heraus.
 - Einstellungsordner: `--ziel <ordner>` (`--target`), sonst `WAECHTER_CLAUDE_DIR`, sonst `CLAUDE_CONFIG_DIR`, sonst `~/.claude`. Konfiguration: `--config <datei>`, sonst der übliche Pfad (siehe unten). Der Pfad zum Wächter darf kein `"`, `$`, `` ` `` und (außer unter Windows) kein `\` enthalten, weil Claude Code den Hook über eine Shell startet. `--matcher` setzt den Matcher (Standard `Bash`; für die Schreibprüfung `Bash|Write|Edit|MultiEdit|NotebookEdit`).
 
-**`waechter doctor`** prüft Node-Version, git, ob die `settings.json` lesbar ist und den Hook für `Bash` enthält, ob der Skriptpfad existiert, und jedes Feld der Konfiguration (falsche Typen und ungültige Regexe sind Fehler, unbekannte Felder Warnungen). Danach füttert er den Hook in einem temporären Repo mit zwei erfundenen Eingaben (ein harmloses `git status` muss durchgehen, ein Commit mit erfundenem Schlüssel in einem öffentlichen Repo muss geblockt werden). Jede Zeile ist ✓, ⚠ oder ✗, zu jedem Fehler gibt es einen Satz, wie man ihn behebt. Er sucht den Eintrag in `settings.json`, meldet beim Plugin also einen fehlenden Hook. Exit-Code 0 (alles gut) oder 1 (Probleme); `--json` für maschinenlesbare Ausgabe. doctor schreibt nichts außerhalb eines Temp-Ordners.
+**`waechter doctor`** prüft Node-Version, git, ob die `settings.json` lesbar ist und den Hook für `Bash` enthält, ob der Skriptpfad existiert, und jedes Feld der Konfiguration (falsche Typen und ungültige Regexe sind Fehler, unbekannte Felder Warnungen). Er warnt, wenn das PowerShell-Werkzeug von Claude an sein kann, denn dessen Befehle werden nicht geprüft. Danach füttert er den Hook in einem temporären Repo mit zwei erfundenen Eingaben (ein harmloses `git status` muss durchgehen, ein Commit mit erfundenem Schlüssel in einem öffentlichen Repo muss geblockt werden). Jede Zeile ist ✓, ⚠ oder ✗, zu jedem Fehler gibt es einen Satz, wie man ihn behebt. Er sucht den Eintrag in `settings.json`, meldet beim Plugin also einen fehlenden Hook. Exit-Code 0 (alles gut) oder 1 (Probleme); `--json` für maschinenlesbare Ausgabe. doctor schreibt nichts außerhalb eines Temp-Ordners.
 
 Ohne Unterbefehl ist `waechter.mjs` der Hook und liest den Werkzeugaufruf von stdin.
 
@@ -172,7 +173,17 @@ Repo klonen und in `~/.claude/settings.json` einen `PreToolUse`-Hook mit Matcher
 
 ### Windows
 
-Claude Code führt Bash-Befehle unter Windows über Git Bash aus, der Zerleger liest daher POSIX-Syntax. Windows-Pfade in Anführungszeichen setzen (`git -C "C:\work\repo" push`) oder Git-Bash-Schreibweise (`/c/work/repo`) nutzen. `waechter init` trägt den Hook mit vollem Pfad ein. Von Hand in `%USERPROFILE%\.claude\settings.json`: Befehl `node "$HOME/tools/commit-guard/waechter.mjs"` ([JSON-Beispiel](README.md#windows)). Im Befehl `$HOME` nehmen: `%USERPROFILE%` ersetzt nur cmd.exe, Claude Code startet Hooks aber über Git Bash oder PowerShell. Standard-Konfiguration: `%USERPROFILE%\.config\waechter\config.json`.
+**Das PowerShell-Werkzeug ausschalten, sonst können Commits und Pushes ungeprüft laufen.** Unter Windows hat Claude Code ein eigenes [PowerShell-Werkzeug](https://code.claude.com/docs/en/tools-reference#powershell-tool). Mit installiertem Git Bash ist es bei claude.ai- und Console-Konten standardmäßig an, und Claude nutzt es dann bevorzugt; ohne Git Bash gibt es das Bash-Werkzeug gar nicht. Der Wächter prüft nur Bash-Befehle. Deshalb [Git for Windows](https://git-scm.com/downloads/win) installieren (enthält Git Bash) und in `settings.json` eintragen:
+
+```json
+{
+  "env": { "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0" }
+}
+```
+
+`waechter doctor` warnt, wenn der Eintrag fehlt. All das stammt aus der Claude-Code-Doku und wurde nicht auf einem Windows-Rechner ausprobiert.
+
+Befehle des Bash-Werkzeugs führt Claude Code über Git Bash aus, der Zerleger liest daher POSIX-Syntax. Windows-Pfade in Anführungszeichen setzen (`git -C "C:\work\repo" push`) oder Git-Bash-Schreibweise (`/c/work/repo`) nutzen. `waechter init` trägt den Hook mit vollem Pfad ein. Von Hand in `%USERPROFILE%\.claude\settings.json`: Befehl `node "$HOME/tools/commit-guard/waechter.mjs"` ([JSON-Beispiel](README.md#windows)). Im Befehl `$HOME` nehmen: `%USERPROFILE%` ersetzt nur cmd.exe, Claude Code startet Hooks aber über Git Bash oder PowerShell. Standard-Konfiguration: `%USERPROFILE%\.config\waechter\config.json`.
 
 ## Konfiguration
 

@@ -40,6 +40,7 @@ Without a config, every repo counts as private: a key in the diff makes Claude C
 
 - **The push check does not read content.** It looks at branches, flags and author addresses. A key that is already in a commit, for example one you made by hand, goes through on push.
 - `git add … && git commit …` in one command is checked against the stage *before* the `add`, so a key added there is missed. Let Claude run the two separately.
+- **Commands from Claude Code's [PowerShell tool](https://code.claude.com/docs/en/tools-reference#powershell-tool) are not checked**, only Bash commands. On Windows that tool is usually on: see [Windows](#windows).
 
 ## What it checks
 
@@ -191,7 +192,7 @@ node commit-guard/waechter.mjs doctor   # checks everything and runs a self-test
 - `waechter init --entfernen` (`--remove`) takes exactly its own entry out again.
 - Settings folder: `--ziel <dir>` (`--target`), else `WAECHTER_CLAUDE_DIR`, else `CLAUDE_CONFIG_DIR`, else `~/.claude`. Config file: `--config <file>`, else the usual config path (see below). The path to waechter must not contain `"`, `$`, `` ` `` or (outside Windows) `\`, because Claude Code runs the hook through a shell. `--matcher` sets the hook matcher (default `Bash`; for the write check use `Bash|Write|Edit|MultiEdit|NotebookEdit`).
 
-**`waechter doctor`** checks the Node.js version, git, that `settings.json` is readable and contains the hook for `Bash`, that the script path exists, and every config field (wrong types and invalid regexes are errors, unknown fields are warnings). Then it feeds the hook two made-up inputs in a temporary repo (a harmless `git status` must pass, a commit with a made-up key in a public repo must be denied). Each line is ✓, ⚠ or ✗, failed checks come with one sentence on how to fix them. It looks for the `settings.json` entry, so it reports a missing hook if you use the plugin. Exit code 0 (fine) or 1 (problems); `--json` for machine-readable output. doctor writes nothing outside a temporary folder.
+**`waechter doctor`** checks the Node.js version, git, that `settings.json` is readable and contains the hook for `Bash`, that the script path exists, and every config field (wrong types and invalid regexes are errors, unknown fields are warnings). It warns if Claude's PowerShell tool may be on, because its commands are not checked. Then it feeds the hook two made-up inputs in a temporary repo (a harmless `git status` must pass, a commit with a made-up key in a public repo must be denied). Each line is ✓, ⚠ or ✗, failed checks come with one sentence on how to fix them. It looks for the `settings.json` entry, so it reports a missing hook if you use the plugin. Exit code 0 (fine) or 1 (problems); `--json` for machine-readable output. doctor writes nothing outside a temporary folder.
 
 Without a subcommand, `waechter.mjs` is the hook and reads the tool call from stdin.
 
@@ -238,7 +239,17 @@ Large diffs: if the staged diff (or the push log) is bigger than `maxDiffMegabyt
 
 ### Windows
 
-Claude Code runs Bash commands through Git Bash on Windows, so the parser reads POSIX shell syntax. Quote Windows paths (`git -C "C:\work\repo" push`) or use Git-Bash style (`/c/work/repo`, converted automatically). `waechter init` writes the hook entry with the full path. By hand, in `%USERPROFILE%\.claude\settings.json` (use `$HOME` in the command: `%USERPROFILE%` is only expanded by cmd.exe, and Claude Code runs hooks through Git Bash or PowerShell):
+**Turn the PowerShell tool off, otherwise commits and pushes can run unchecked.** On Windows Claude Code has its own [PowerShell tool](https://code.claude.com/docs/en/tools-reference#powershell-tool). With Git Bash installed it is on by default for claude.ai and Console accounts, and Claude then prefers it; without Git Bash there is no Bash tool at all. waechter only checks Bash commands. So install [Git for Windows](https://git-scm.com/downloads/win) (it includes Git Bash) and add this to `settings.json`:
+
+```json
+{
+  "env": { "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0" }
+}
+```
+
+`waechter doctor` warns if it is missing. All of this comes from the Claude Code docs and has not been tried on a Windows machine.
+
+Claude Code runs commands of the Bash tool through Git Bash, so the parser reads POSIX shell syntax. Quote Windows paths (`git -C "C:\work\repo" push`) or use Git-Bash style (`/c/work/repo`, converted automatically). `waechter init` writes the hook entry with the full path. By hand, in `%USERPROFILE%\.claude\settings.json` (use `$HOME` in the command: `%USERPROFILE%` is only expanded by cmd.exe, and Claude Code runs hooks through Git Bash or PowerShell):
 
 ```json
 {

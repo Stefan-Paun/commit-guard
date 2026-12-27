@@ -13,7 +13,7 @@ const temp = () => mkdtempSync(join(tmpdir(), 'waechter-cli-'))
 
 // Environment of every CLI run: home folder bent to a temp folder, no inherited config paths.
 function envFor(home, extra = {}) {
-  const env = { ...process.env, HOME: home, USERPROFILE: home, ...extra }
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CODE_USE_POWERSHELL_TOOL: '0', ...extra }
   for (const k of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'WAECHTER_CONFIG', 'WAECHTER_CLAUDE_DIR', 'CLAUDE_CONFIG_DIR']) if (!(k in extra)) delete env[k]
   return env
 }
@@ -241,6 +241,22 @@ test('doctor rejects a hook command with %VAR%: Git Bash and PowerShell do not e
   assert.equal(r.code, 1, r.out)
   assert.match(r.out, /✗ .*%USERPROFILE%[\s\S]*Fix: .*\$HOME/)
   assert.doesNotMatch(r.out, /self-test of the installed hook|All good/)
+})
+
+test('doctor points out that commands of the PowerShell tool are not checked', () => {
+  const { ziel, cfg } = installed()
+  const at = (platform, env = {}, dir = ziel) => doctor({ ziel: dir, config: cfg }, env, { platform })
+  const checks = at('win32')
+  assert.equal(status(checks, 'powershell'), 'warn')
+  assert.match(formatDoctor(checks), /⚠ .*PowerShell[\s\S]*CLAUDE_CODE_USE_POWERSHELL_TOOL/)
+  assert.doesNotMatch(formatDoctor(checks), /All good/)
+  assert.equal(status(at('win32', { CLAUDE_CODE_USE_POWERSHELL_TOOL: '0' }), 'powershell'), undefined)
+  assert.equal(status(at('darwin'), 'powershell'), undefined, 'opt-in outside Windows')
+  assert.equal(status(at('darwin', { CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' }), 'powershell'), 'warn')
+  const off = installed()
+  const file = join(off.ziel, 'settings.json')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), env: { CLAUDE_CODE_USE_POWERSHELL_TOOL: '0' } }))
+  assert.equal(status(at('win32', {}, off.ziel), 'powershell'), undefined, 'the env block of settings.json counts')
 })
 
 test('README: no hook command uses %VAR%', () => {

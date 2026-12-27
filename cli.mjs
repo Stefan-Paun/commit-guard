@@ -335,6 +335,12 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
     }
   }
 
+  // check() reads POSIX shell syntax and only gets Bash calls. On Windows the PowerShell tool is usually on, elsewhere it is opt-in.
+  const psTool = String(settings?.env?.CLAUDE_CODE_USE_POWERSHELL_TOOL ?? env.CLAUDE_CODE_USE_POWERSHELL_TOOL ?? '')
+  if ((deps.platform ?? process.platform) === 'win32' ? psTool !== '0' : psTool === '1') {
+    add('powershell', 'warn', 'commands Claude runs with its PowerShell tool are not checked, only Bash commands are', 'Install Git Bash (Windows) and set "env": { "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0" } in settings.json, so Claude uses Bash.')
+  }
+
   if (!gitVersion) {
     add('selftest', 'fail', 'skipped: git is missing', 'Install git, then run doctor again.')
   } else {
@@ -356,7 +362,8 @@ export function formatDoctor(checks) {
     if (c.fix) lines.push(`    Fix: ${c.fix}`)
   }
   const fails = checks.filter(c => c.status === 'fail').length
-  lines.push(fails ? `${fails} problem${fails === 1 ? '' : 's'} found.` : 'All good.')
+  const warns = checks.filter(c => c.status === 'warn').length
+  lines.push(fails ? `${fails} problem${fails === 1 ? '' : 's'} found.` : warns ? `No errors, ${warns} warning${warns === 1 ? '' : 's'}.` : 'All good.')
   return lines.join('\n')
 }
 
