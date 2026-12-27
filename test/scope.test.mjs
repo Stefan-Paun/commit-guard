@@ -168,3 +168,42 @@ test('commit/push in a directory that does not exist yet is unclear, not allowed
   assert.equal(run('mkdir -p new && cd new && ls', d), undefined, 'only commit and push matter')
   assert.equal(run('cd sub && git push origin main', d), undefined)
 })
+
+// ---- content that git treats as binary is still content
+test('commit: keys in files git calls binary are found (-diff, NUL byte, UTF-16)', () => {
+  const utf16be = s => Buffer.from(s, 'utf16le').swap16()
+  const line = `first\nkey=${fakeKey}\nlast\n`
+  const cases = {
+    'NUL byte at the end': `${line}\0`,
+    'NUL right after the key': `a\0${fakeKey}\0B`,
+    'UTF-16 LE': Buffer.from('\ufeff' + line, 'utf16le'),
+    'UTF-16 BE': utf16be('\ufeff' + line),
+    'UTF-16 LE without line break': Buffer.from(fakeKey, 'utf16le'),
+  }
+  for (const [name, content] of Object.entries(cases)) {
+    const d = mk(PUBLIC)
+    writeFileSync(join(d, 'x.txt'), content)
+    g(d, 'add', 'x.txt')
+    const v = run('git commit -m x', d)
+    assert.equal(v?.decision, 'deny', name)
+    assert.match(v.reason, /AWS access key in x\.txt/, name)
+  }
+  const d = mk(PUBLIC)
+  stage(d, '.gitattributes', '*.lock -diff')
+  stage(d, 'x.lock', 'fine')
+  g(d, 'commit', '-q', '-m', 'lock')
+  writeFileSync(join(d, 'x.lock'), 'key ' + fakeKey)
+  assert.equal(decision('git commit -am x', d), 'deny', '-a')
+  g(d, 'add', 'x.lock')
+  assert.equal(decision('git commit -m x', d), 'deny', 'staged')
+})
+test('commit: an ordinary binary file passes, one over the limit asks', () => {
+  const d = mk(PUBLIC)
+  const bytes = Buffer.alloc(2_000_000)
+  for (let i = 0, x = 1; i < bytes.length; i++) { x = (x * 48271) % 2147483647; bytes[i] = x >> 8 }
+  writeFileSync(join(d, 'photo.bin'), bytes)
+  g(d, 'add', 'photo.bin')
+  assert.equal(run('git commit -m x', d, { ...cfg, entropyCheck: 'warnen' }), undefined)
+  assert.match(run('git commit -m x', d, { ...cfg, maxDiffMegabytes: 1 })?.reason ?? '', /too large/)
+  assert.equal(run('git commit -m x', d, { ...skip('**/*.bin'), maxDiffMegabytes: 1 }), undefined)
+})

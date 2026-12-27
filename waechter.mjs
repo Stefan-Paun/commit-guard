@@ -129,6 +129,9 @@ function headerName(raw) {
   return n.replace(/^[a-z]\//, '')
 }
 
+/** UTF-16 text has a NUL byte next to every ASCII character: drop those, so the patterns see plain text. Other NULs stay as separators. */
+const readUtf16 = diff => diff.replace(/(?:[^\0]\0){4,}/g, run => run.replaceAll('\0', ''))
+
 export function scanDiff(diff, config, isPublic, allow = []) {
   const patterns = buildPatterns(config, isPublic)
   const findings = []
@@ -318,7 +321,8 @@ function checkCommit(args, repo, config) {
   // An empty glob would exclude everything; a leading slash (as in .gitignore) would match nothing.
   const skips = (config.skipScanPaths ?? []).map(skipGlob).filter(Boolean).map(g => `:(top,exclude,glob)${g}`)
   const tail = skips.length ? ['--', ':/', ...skips] : []
-  const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U0']
+  // --text: otherwise git prints only "Binary files differ" for a NUL byte, UTF-16 or `-diff` in .gitattributes
+  const DIFF = ['--text', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U0']
   const cached = git(ctx, ['diff', '--cached', ...DIFF, ...tail])
   if (cached === TOO_BIG) return tooBig(config)
   let unreadable = cached === undefined // a git error is not an empty diff
@@ -332,6 +336,7 @@ function checkCommit(args, repo, config) {
     if (more === undefined) unreadable = true
     else diff += '\n' + more
   }
+  diff = readUtf16(diff)
   // Allow list comes from the committed version of the ignore file (an edit can only take effect after it was reviewed).
   const ignoreText = git(ctx, ['show', `HEAD:${IGNORE_FILE}`])
   const allow = allowList(config, typeof ignoreText === 'string' ? ignoreText : '')
