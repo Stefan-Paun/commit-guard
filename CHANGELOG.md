@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.2.0
+
+### Upgrading from 0.1.0
+- Existing configs keep working; every new check is off until you turn it on.
+- New by default: warnings and blocks are written to a local audit log. Nothing leaves your computer. Set `auditLog: false` to switch it off.
+- More commands are recognised than before, so waechter can now ask or deny where 0.1.0 let a command pass (see “Changed”).
+
 ### Fixed
 - Started through a symlinked path, the hook did nothing and let every command pass.
 - Windows: the write check skipped files when the path contained a short name (`RUNNER~1`), because it did not match the long path git reports. Secrets were let through silently.
