@@ -390,6 +390,13 @@ function applyRemoteSettings(ctx, push, target) {
   push.forceKinds.push(...push.refspecs.filter(s => s.force).map(s => '+' + s.src))
 }
 
+/** Remotes whose commits need no second look: the push target, and remotes that are public themselves. */
+function settledRemotes(ctx, config, target) {
+  const isPublic = name => (gitStr(ctx, ['remote', 'get-url', '--all', name]) ?? '').split('\n')
+    .every(u => rx(config.publicRepoPatterns).some(r => r.test(u)))
+  return (gitStr(ctx, ['remote']) ?? '').split('\n').filter(n => n && (n === target || isPublic(n)))
+}
+
 function checkPush(args, ctxIn, config) {
   const push = parsePushArgs(args)
   const repo = repoInfo(ctxIn, config, push.remote)
@@ -418,13 +425,24 @@ function checkPush(args, ctxIn, config) {
       ? push.refspecs.filter(s => !s.delete).map(s => s.src.replace(/^\+/, ''))
       : push.tags ? [] : ['HEAD']
     if (sources.length || push.tags) {
-      const idents = git(ctx, ['log', ...sources, ...(push.tags ? ['--tags'] : []), '--not', '--remotes', '--format=%ae%n%ce'])
-      if (idents === TOO_BIG) return tooBig(config)
-      if (idents === undefined)
-        return { decision: 'ask', rule: 'push-unlesbar', reason: 'waechter: could not read the commits to push, so their author addresses are unchecked. Really push?' }
-      const bad = [...new Set(idents.split('\n').filter(a => a && !emailOk(a, config)))]
-      if (bad.length)
-        return { decision: 'deny', rule: 'push-identitaet', reason: `waechter: new commits carry ${bad.join(', ')} instead of an address matching ${config.requiredEmailPattern}.` }
+      const unreadable = { decision: 'ask', rule: 'push-unlesbar', reason: 'waechter: could not read the commits to push, so their author addresses are unchecked. Really push?' }
+      // addresses that do not match, in commits that none of the given remotes has
+      const badBeyond = remotes => {
+        const idents = git(ctx, ['log', ...sources, ...(push.tags ? ['--tags'] : []), '--not', ...remotes, '--format=%ae%n%ce'])
+        return typeof idents === 'string' ? [...new Set(idents.split('\n').filter(a => a && !emailOk(a, config)))] : idents
+      }
+      const bad = badBeyond(settledRemotes(ctx, config, repo.target).map(n => `--remotes=${n}`))
+      if (bad === TOO_BIG) return tooBig(config)
+      if (bad === undefined) return unreadable
+      if (bad.length) {
+        // Commits that some other remote already has may be fetched work of other people (a fork's upstream): only ask.
+        const local = badBeyond(['--remotes'])
+        if (local === TOO_BIG) return tooBig(config)
+        if (local === undefined) return unreadable
+        if (local.length)
+          return { decision: 'deny', rule: 'push-identitaet', reason: `waechter: new commits carry ${local.join(', ')} instead of an address matching ${config.requiredEmailPattern}.` }
+        return { decision: 'ask', rule: 'push-identitaet', reason: `waechter: commits that are new for the push target, but already on another remote, carry ${listed(bad)} instead of an address matching ${config.requiredEmailPattern}. Really push?` }
+      }
     }
   }
   if (repo.alwaysAsk) return { decision: 'ask', rule: 'immer-fragen', reason: 'waechter: this remote is on the always-ask list. Really push?' }

@@ -165,6 +165,32 @@ test('push honours remote.<name>.mirror and remote.<name>.push of the target', (
   assert.match(run('git push', d, { ...cfg, blockForcePush: true })?.reason ?? '', /force push/)
 })
 
+test('push: commits that only another remote has are still checked for their address', () => {
+  const d = mk(PUBLIC)
+  const oid = () => execFileSync('git', ['-C', d, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const clean = oid()
+  g(d, 'remote', 'add', 'backup', PRIVATE)
+  g(d, 'commit', '-q', '--allow-empty', '-m', 'x', '--author=T <private@example.test>')
+  g(d, 'update-ref', 'refs/remotes/origin/main', clean)
+  assert.equal(decision('git push origin main', d), 'deny', 'on no remote yet')
+  g(d, 'update-ref', 'refs/remotes/backup/main', oid()) // as after `git push backup main`
+  const v = run('git push origin main', d)
+  assert.equal(v?.decision, 'ask', 'could also be fetched commits of other people')
+  assert.match(v.reason, /private@example\.test/)
+  assert.equal(decision('git push', d), 'ask')
+  assert.equal(run('git push backup main', d), undefined, 'nothing new for the target')
+  // already on another public remote: nothing new becomes public
+  g(d, 'remote', 'set-url', 'backup', PUBLIC)
+  assert.equal(run('git push origin main', d), undefined)
+  g(d, 'remote', 'set-url', 'backup', PRIVATE)
+  // already on the target
+  g(d, 'update-ref', 'refs/remotes/origin/main', oid())
+  assert.equal(run('git push origin main', d), undefined)
+  // one more commit that is on no remote: deny again
+  g(d, 'commit', '-q', '--allow-empty', '-m', 'y', '--author=T <other@example.test>')
+  assert.equal(decision('git push origin main', d), 'deny')
+})
+
 // ---- a directory that does not exist yet when the hook runs
 test('commit/push in a directory that does not exist yet is unclear, not allowed', () => {
   const d = mk(PUBLIC)
