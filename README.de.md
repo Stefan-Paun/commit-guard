@@ -32,7 +32,7 @@ Matcher: `"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit"`.
 
 ## Installation
 
-Benötigt Node 18+ (`node` im `PATH`).
+Benötigt Node 18+ (`node` im `PATH`) und git.
 
 ### Als Plugin
 
@@ -48,6 +48,28 @@ Danach Claude Code neu starten (oder `/reload-plugins`) und mit `/hooks` prüfen
 Die Konfiguration gehört **nicht** zum Plugin: Sie bleibt unter `~/.config/waechter/config.json`. Wer den Hook vorher von Hand eingetragen hat, entfernt diesen Eintrag aus `settings.json`, sonst wird jeder Befehl doppelt geprüft.
 
 Updates kommen erst an, wenn sich die Version in `.claude-plugin/plugin.json` ändert: `/plugin marketplace update waechter` ausführen, dann das Plugin in `/plugin` aktualisieren.
+
+### Mit `waechter init`
+
+```
+git clone https://github.com/Stefan-Paun/commit-guard.git
+node commit-guard/waechter.mjs init     # zeigt die Änderung an ~/.claude/settings.json, fragt nach, legt eine Sicherung an
+node commit-guard/waechter.mjs doctor   # prüft alles und macht einen Selbsttest
+```
+
+**`waechter init`** trägt den Hook in die `settings.json` von Claude Code ein und legt eine Start-Konfiguration `{ "publicRepoPatterns": [] }` an, falls noch keine da ist (nichts über den Standard hinaus; alle Schlüssel erklärt `config.example.json`).
+
+- Zeigt zuerst genau, was sich ändern würde (Diff), und schreibt erst nach Bestätigung oder mit `--ja`/`--yes`. `--trocken`/`--dry-run` schreibt nie.
+- Vor der Änderung liegt eine Kopie daneben (`settings.json.waechter-backup-<Zeit>`).
+- Andere Hooks, ihre Reihenfolge und unbekannte Felder bleiben, wie sie sind. Ein vorhandener Wächter-Eintrag wird erkannt (kein Doppel; es zählt nur ein Eintrag, der genau `node "…/waechter.mjs"` oder `waechter` lautet). Eine verlinkte `settings.json` bleibt ein Symlink. Kaputtes JSON führt zum Abbruch mit klarer Meldung statt zum Überschreiben.
+- `waechter init --entfernen` (`--remove`) nimmt genau den eigenen Eintrag wieder heraus.
+- Einstellungsordner: `--ziel <ordner>` (`--target`), sonst `WAECHTER_CLAUDE_DIR`, sonst `CLAUDE_CONFIG_DIR`, sonst `~/.claude`. Konfiguration: `--config <datei>`, sonst der übliche Pfad (siehe unten). Der Pfad zum Wächter darf kein `"`, `$`, `` ` `` und (außer unter Windows) kein `\` enthalten, weil Claude Code den Hook über eine Shell startet. `--matcher` setzt den Matcher (Standard `Bash`; für die Schreibprüfung `Bash|Write|Edit|MultiEdit|NotebookEdit`).
+
+**`waechter doctor`** prüft Node-Version, git, ob die `settings.json` lesbar ist und den Hook für `Bash` enthält, ob der Skriptpfad existiert, und jedes Feld der Konfiguration (falsche Typen und ungültige Regexe sind Fehler, unbekannte Felder Warnungen). Danach füttert er den Hook in einem temporären Repo mit zwei erfundenen Eingaben (ein harmloses `git status` muss durchgehen, ein Commit mit erfundenem Schlüssel in einem öffentlichen Repo muss geblockt werden). Jede Zeile ist ✓, ⚠ oder ✗, zu jedem Fehler gibt es einen Satz, wie man ihn behebt. Er sucht den Eintrag in `settings.json`, meldet beim Plugin also einen fehlenden Hook. Exit-Code 0 (alles gut) oder 1 (Probleme); `--json` für maschinenlesbare Ausgabe. doctor schreibt nichts außerhalb eines Temp-Ordners.
+
+Ohne Unterbefehl ist `waechter.mjs` der Hook und liest den Werkzeugaufruf von stdin.
+
+Entweder das Plugin oder `init`, nicht beides: Sonst wird jeder Befehl doppelt geprüft.
 
 ### Von Hand
 
@@ -65,7 +87,7 @@ Große Diffs: Ist der gestagte Diff (oder das Push-Log) größer als `maxDiffMeg
 
 ## Tests
 
-`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`. Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
+`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/setup.test.mjs` (Zusammenführen der Einstellungen ohne Dateisystem), `test/cli.test.mjs` (`init`/`doctor`, Heimatordner auf einen Temp-Ordner umgebogen, nie die echte `~/.claude`). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
 
 ## Lizenz
 

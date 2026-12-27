@@ -35,10 +35,10 @@ function repo(remote, files, { commit = [] } = {}) {
   g('config', 'user.name', 't'); g('config', 'user.email', 't@users.noreply.github.com')
   const put = (name, text) => { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), text) }
   if (commit.length) {
-    for (const [n, t] of commit) { put(n, t); g('add', n) }
+    for (const [n, t] of commit) { put(n, t); g('add', '-f', n) }
     g('commit', '-q', '-m', 'basis')
   }
-  for (const [n, t] of files) { put(n, t); g('add', n) }
+  for (const [n, t] of files) { put(n, t); g('add', '-f', n) }
   return { dir, put, g }
 }
 const bash = cwd => ({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd })
