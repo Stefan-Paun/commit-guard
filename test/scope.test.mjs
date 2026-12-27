@@ -165,6 +165,41 @@ test('push honours remote.<name>.mirror and remote.<name>.push of the target', (
   assert.match(run('git push', d, { ...cfg, blockForcePush: true })?.reason ?? '', /force push/)
 })
 
+test('push: ":" and push.default=matching upload every branch both sides have, not just the current one', () => {
+  const d = mk(PUBLIC)
+  for (const cmd of ['git push origin :', 'git push origin +:', 'git push origin main :', 'git -c push.default=matching push']) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, /name the branch/, cmd)
+  }
+  assert.match(run('git push origin :old', d)?.reason ?? '', /blocked list/)
+  assert.equal(run('git push origin :main', d), undefined, 'deleting an ordinary branch')
+  g(d, 'config', 'push.default', 'matching')
+  for (const cmd of ['git push', 'git push origin']) assert.equal(decision(cmd, d), 'deny', cmd)
+  for (const cmd of ['git push origin main', 'git push --tags', 'git -c push.default=current push']) assert.equal(run(cmd, d), undefined, `${cmd}: git ignores matching here`)
+  g(d, 'config', 'remote.origin.push', 'main') // beats push.default
+  assert.equal(run('git push', d), undefined)
+  g(d, 'config', 'remote.origin.push', ':')
+  assert.equal(decision('git push', d), 'deny')
+  const priv = mk(PRIVATE)
+  assert.equal(run('git push origin :', priv), undefined)
+})
+test('push.default=upstream: the branch that git writes to is checked', () => {
+  for (const value of ['upstream', 'tracking']) {
+    const d = mk(PUBLIC)
+    g(d, 'config', 'push.default', value)
+    assert.equal(run('git push', d), undefined, 'no upstream: git refuses by itself')
+    g(d, 'config', 'branch.main.merge', 'refs/heads/main')
+    assert.equal(run('git push', d), undefined)
+    g(d, 'config', 'branch.main.merge', 'refs/heads/old')
+    for (const cmd of ['git push', 'git push origin', 'git push origin main', 'git push origin refs/heads/main']) assert.match(run(cmd, d)?.reason ?? '', /blocked list/, `${value}: ${cmd}`)
+    assert.equal(run('git push origin main:main', d), undefined, 'the target is given')
+    assert.equal(run('git -c push.default=simple push origin main', d), undefined)
+    g(d, 'update-ref', 'refs/tags/main', 'HEAD') // a tag of the same name does not confuse the lookup
+    assert.match(run('git push', d)?.reason ?? '', /blocked list/)
+  }
+})
+
 test('push: commits that only another remote has are still checked for their address', () => {
   const d = mk(PUBLIC)
   const oid = () => execFileSync('git', ['-C', d, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()

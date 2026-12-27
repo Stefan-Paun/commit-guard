@@ -6,7 +6,7 @@ import { readFileSync, existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, dirname, resolve, relative, basename, isAbsolute, sep } from 'node:path'
 import { parseShell, trackDirs } from './shell.mjs'
-import { parseGit, parseCommitArgs, parsePushArgs, parseRefspec, refNames, gitContext } from './gitargs.mjs'
+import { parseGit, parseCommitArgs, parsePushArgs, parseRefspec, refNames, stripHeads, gitContext } from './gitargs.mjs'
 import { fileURLToPath } from 'node:url'
 import { scanEntropyDiff, scanEntropyText, isGeneratedFile, entropyOptions, ENTROPY_DEFAULTS } from './entropy.mjs'
 import { makeEntry, writeEntry, NO_REPO } from './audit.mjs'
@@ -249,7 +249,7 @@ const tooBig = config => ({ decision: 'ask', rule: 'diff-zu-gross', reason: `wae
 const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL'])
 
 // Keys of `git -c key=value` that are passed on to waechter's own git calls (identity, URL rewriting, push target).
-const SAFE_CONFIG = /^(user|author|committer|url|remote|branch)\./i
+const SAFE_CONFIG = /^((user|author|committer|url|remote|branch)\.|push\.default=)/i
 // Set in every own git call: no fsmonitor command, no hooks, no signature program, diffs cover the whole repo and not only the current folder.
 const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotepath=off', '-c', 'diff.relative=false', '-c', 'log.showSignature=false']
 // Environment variables that make git start other programs or add config; removed for own git calls.
@@ -302,11 +302,16 @@ function pushUrls(ctx, remote) {
   return (gitStr(ctx, ['remote', 'get-url', '--push', '--all', remote]) ?? '').split('\n')
 }
 
+/** Name of the checked-out branch, undefined when HEAD is detached. */
+function currentBranch(ctx) {
+  // full ref name: --short would say heads/main when a tag of the same name exists
+  return gitStr(ctx, ['symbolic-ref', '-q', 'HEAD'])?.replace(/^refs\/heads\//, '')
+}
+
 /** The remote `git push` uses when none is named, looked up in the same order as git does. */
 function defaultPushRemote(ctx) {
   const setting = key => gitStr(ctx, ['config', '--get', key])
-  // full ref name: --short would say heads/main when a tag of the same name exists
-  const branch = gitStr(ctx, ['symbolic-ref', '-q', 'HEAD'])?.replace(/^refs\/heads\//, '')
+  const branch = currentBranch(ctx)
   const named = (branch && setting(`branch.${branch}.pushRemote`)) || setting('remote.pushDefault') || (branch && setting(`branch.${branch}.remote`))
   if (named) return named
   const remotes = (gitStr(ctx, ['remote']) ?? '').split('\n')
@@ -413,13 +418,29 @@ function checkCommit(args, repo, config) {
     : { decision: 'ask', rule, reason: `${text}. Commit anyway?` }
 }
 
-/** What the target remote's settings add to the push: `mirror` acts like --mirror; `push` refspecs count when the command names none. */
+/**
+ * What the git config adds to the push: `remote.<name>.mirror` acts like --mirror. When the command names no refspec,
+ * `remote.<name>.push` counts, then `push.default`. With push.default=upstream a branch goes to its `branch.<name>.merge`.
+ */
 function applyRemoteSettings(ctx, push, target) {
   if (gitStr(ctx, ['config', '--type=bool', '--get', `remote.${target}.mirror`]) === 'true') push.mirror = true
-  if (push.refspecs.length || push.tags) return
   const values = (gitStr(ctx, ['config', '--get-all', `remote.${target}.push`]) ?? '').split('\n').filter(Boolean)
-  push.refspecs = values.map(parseRefspec)
-  push.forceKinds.push(...push.refspecs.filter(s => s.force).map(s => '+' + s.src))
+  const empty = !push.refspecs.length && !push.tags
+  if (empty && values.length) {
+    push.refspecs = values.map(parseRefspec)
+    push.forceKinds.push(...push.refspecs.filter(s => s.force).map(s => '+' + s.src))
+  }
+  if (values.length) return // git ignores push.default then
+  const mode = gitStr(ctx, ['config', '--get', 'push.default'])
+  if (mode === 'matching' && empty) push.refspecs = [parseRefspec(':')]
+  if (mode !== 'upstream' && mode !== 'tracking') return
+  const upstream = branch => gitStr(ctx, ['config', '--get', `branch.${branch}.merge`])
+  if (empty) {
+    const branch = currentBranch(ctx)
+    const dst = branch && upstream(branch)
+    if (dst) push.refspecs = [parseRefspec(`refs/heads/${branch}:${dst}`)]
+  }
+  for (const s of push.refspecs) if (!s.raw.includes(':') && !s.force && !s.delete) s.dst = upstream(stripHeads(s.src)) || s.dst
 }
 
 /** Remotes whose commits need no second look: the push target, and remotes that are public themselves. */
@@ -439,11 +460,14 @@ function checkPush(args, ctxIn, config) {
     applyRemoteSettings(ctx, push, repo.target)
     if (push.all || push.mirror)
       return { decision: 'deny', rule: 'all-mirror', reason: 'waechter: --all/--mirror (or a remote set to mirror) on a public repo would upload every local branch.' }
+    // ":" is no deletion: it means every branch that exists on both sides
+    if (push.refspecs.some(s => /^\+?:$/.test(s.raw)))
+      return { decision: 'deny', rule: 'all-mirror', reason: 'waechter: refspec ":" (or push.default=matching) on a public repo uploads every branch that exists on both sides. Please name the branch, e.g. git push origin main.' }
     const wild = push.refspecs.filter(s => s.glob)
     if (wild.length)
       return { decision: 'deny', rule: 'wildcard-refspec', reason: `waechter: refspec ${wild.map(s => s.raw).join(', ')} contains a wildcard and may upload several branches.` }
 
-    const current = gitStr(ctx, ['symbolic-ref', '--short', '-q', 'HEAD'])
+    const current = currentBranch(ctx)
     const names = (push.refspecs.length ? push.refspecs.flatMap(refNames) : push.tags ? [] : ['HEAD'])
       .map(n => (n === 'HEAD' && current ? current : n))
     const blocked = [...new Set(names.filter(n => config.blockedBranches.includes(n)))]
