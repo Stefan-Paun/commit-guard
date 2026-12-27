@@ -9,6 +9,8 @@
   "requiredEmailPattern": "noreply\\.github\\.com",
   "maxDiffMegabytes": 20,
   "skipScanPaths": ["**/package-lock.json", "**/*.min.js"],
+  "sensitiveFilePatterns": "default",
+  "allowPaths": ["^test/fixtures/"],
   "writeCheck": "aus",
   "writeCheckIgnorePaths": ["^test/fixtures/"],
   "writeCheckMaxBytes": 1000000
