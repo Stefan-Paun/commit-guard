@@ -15,6 +15,11 @@
 - Windows: the README example for `settings.json` used `%USERPROFILE%`, which neither Git Bash nor PowerShell expands, so the hook never started. It uses `$HOME` now, and `waechter doctor` reports `%VAR%` in the hook command as an error instead of expanding it. If you copied the old example, change it.
 - The READMEs now say that commands of Claude Code's PowerShell tool (usually on under Windows) are not checked and how to turn it off; `waechter doctor` warns about it. With warnings, `doctor` ends with “No errors, 1 warning.” instead of “All good.”
 
+## 0.2.1
+
+### Fixed
+- A broken config no longer turns every command into a question. waechter now names the file and the field, still asks before every `git push`, `git commit` and file write, and leaves other commands alone (#1).
+
 ## 0.2.0
 
 ### Upgrading from 0.1.0
