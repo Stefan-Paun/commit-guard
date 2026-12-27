@@ -224,6 +224,16 @@ test('the value never appears in a finding, only 4 characters and the length', (
   assert.ok(!JSON.stringify(f).includes(value.slice(4)))
 })
 
+test('hash words count only as whole parts of a name', () => {
+  const v = make(prng(21), ALPHABETS.b62, 32)
+  const strong = name => scanEntropyText(`${name}="${v}"`).filter(f => f.strong).length
+  for (const name of ['SHARED_SECRET', 'SHAREPOINT_CLIENT_SECRET', 'sharedAccessKey', 'SharedAccessKey', 'HASHICORP_TOKEN', 'hashicorp.token', 'SHADOW_TOKEN', 'COMMITTEE_KEY', 'publicationToken'])
+    assert.equal(strong(name), 1, name)
+  for (const name of ['password_hash', 'passwordHash', 'PASSWORD_HASHES', 'tokenSha256', 'TOKEN_SHA256', 'SHA256Key', 'commit_sha', 'gitCommitKey', 'token.digest', 'key-fingerprint', 'cookie_checksum',
+    'PUBLIC_KEY', 'publicKey', 'publickey', 'STRIPE_PUBLISHABLE_KEY', 'commithash', 'keyhash', 'keysha256sums'])
+    assert.deepEqual(scanEntropyText(`${name}="${v}"`), [], name)
+})
+
 test('PEM blocks and allow marks are skipped', () => {
   const rand = prng(11)
   const body = Array.from({ length: 5 }, () => make(rand, ALPHABETS.b64, 64))

@@ -12,8 +12,10 @@ export const ENTROPY_DEFAULTS = {
 
 // Names that make a value a secret: TOKEN=…, "client_secret": …, password: …
 const SECRET_NAME = /key|token|secret|passw|pwd|auth|bearer|credential|private|signature|signing|session|cookie|salt/i
-// Names whose values are hashes or public material, not secrets.
-const HASH_NAME = /sha\d*|hash|commit|digest|checksum|integrity|etag|fingerprint|revision|^rev$|^h1$|public|publishable/i
+// Names whose values are hashes or public material, not secrets. Matched against one part of a name (password_hash,
+// commitSha), so that SHARED_SECRET or HASHICORP_TOKEN do not count as "sha" or "hash".
+const HASH_PART = /^(?:[a-z]*sha\d+(?:sums?)?|(?:git|commit|head|base)?sha(?:sums?)?|[a-z]*hash(?:es)?|commits?|commitid|digests?|checksums?|integrity|etags?|fingerprints?|revisions?|public(?:key)?|publishable(?:key)?)$/i
+const HASH_WHOLE = /^(?:rev|h1)$/i
 // Assignment or field: NAME = "…", name: …, "name": "…", name := …, name => …, --name …, ("name", "…")
 const ASSIGNED = /(?:^|[^\w.-])((?:--?)?[A-Za-z_][\w.-]*)["'`\]]?(?:\s*(?::=|=>|[=:,])\s*|\s+)["'`]?$/
 const HEADER = /\b(?:bearer|basic|token)\s+["'`]?$/i
@@ -74,6 +76,10 @@ export function isGeneratedFile(path) {
   return GENERATED_FILE.test(String(path ?? '').replace(/\\/g, '/'))
 }
 
+/** Parts of a name: split at _ - . : and where camelCase changes (SHA256Key -> SHA256, Key). */
+const nameParts = name => name.replace(/([a-z\d])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2').split(/[^A-Za-z\d]+/)
+const isHashName = name => HASH_WHOLE.test(name) || nameParts(name).some(p => HASH_PART.test(p))
+
 /**
  * Context left of a candidate: 'secret' (a name like TOKEN, a Bearer header), 'hash' (a name like sha or
  * integrity, or public material), 'assigned' (some other assignment) or 'none'.
@@ -83,7 +89,7 @@ export function contextOf(before) {
   const tag = before.match(XML_TAG)
   const name = before.match(ASSIGNED)?.[1] ?? tag?.[1]
   if (!name) return 'none'
-  if (HASH_NAME.test(name)) return 'hash'
+  if (isHashName(name)) return 'hash'
   if (SECRET_NAME.test(name)) return 'secret'
   return 'assigned'
 }
