@@ -1,8 +1,42 @@
 # waechter
 
-Abhängigkeitsfreier [Claude-Code](https://claude.com/claude-code)-`PreToolUse`-Hook, der `git commit` und `git push` prüft, bevor Claude sie ausführt.
+Abhängigkeitsfreier [Claude-Code](https://claude.com/claude-code)-Hook, der `git commit` und `git push` prüft, **bevor Claude sie ausführt**: auf Schlüssel, auf private Daten und auf den falschen Branch oder die falsche Autor-Adresse. (Nur dieses Repo heißt `commit-guard`; Plugin, Befehl und Konfiguration heißen alle `waechter`.)
 
-> Fängt typische Fehler ab, ist aber kein vollständiger Secret-Scanner. Zusätzlich [gitleaks](https://github.com/gitleaks/gitleaks) verwenden.
+Er ergänzt einen Secret-Scanner und ersetzt ihn nicht. Zusätzlich [gitleaks](https://github.com/gitleaks/gitleaks) und die [GitHub Push Protection](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) verwenden: Beide kennen weit mehr Schlüsselformate.
+
+| | gitleaks | GitHub Push Protection | waechter |
+|---|---|---|---|
+| **Wann geprüft wird** | wenn man es startet, oder als [Pre-Commit-Hook](https://github.com/gitleaks/gitleaks#pre-commit) bei jedem Commit | [auf GitHub, beim Push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) | [bevor Claude Code den Befehl ausführt](https://code.claude.com/docs/en/hooks#pretooluse); nicht bei selbst getippten Befehlen |
+| **Bekannte Schlüsselformate** | [222 Regeln](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml) (Standard-Konfiguration, v8.30.1) | [lange Anbieterliste](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns) | [10 Muster](#was-geprüft-wird) |
+| **Schlüssel in schon vorhandenen Commits** | ja, [durchsucht den Verlauf](https://github.com/gitleaks/gitleaks#git) | ja, [blockiert den Push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) bei den unterstützten Formaten | **nein** |
+| **Eigene E-Mail, Telefonnummer, Heimatordner im Diff** | nicht in den [Standardregeln](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml); mit [eigenen Regeln](https://github.com/gitleaks/gitleaks#configuration) möglich | nicht in der [Musterliste](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns); mit [eigenen Mustern](https://docs.github.com/en/code-security/how-tos/secure-your-secrets/customize-leak-detection/define-custom-patterns) möglich (braucht Secret Protection) | ja, [sobald man sie einträgt](#konfiguration) |
+| **Autor-Adresse der Commits** | [Regeln](https://github.com/gitleaks/gitleaks#configuration) treffen Inhalt und Pfade, nicht den Autor | nicht Teil davon; eine eigene [Kontoeinstellung](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/blocking-command-line-pushes-that-expose-your-personal-email-address) prüft den neuesten Commit | ja, jeder noch nicht gepushte Commit (als öffentlich eingetragene Repos) |
+| **`push --all`, `--mirror`, gesperrte Branches** | sieht den Push-Befehl nicht an | nicht Teil davon; [Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) können Branches und Force-Pushes einschränken | ja (als öffentlich eingetragene Repos) |
+
+**Ein echter Block.** Aufgezeichnet mit einem erfundenen Repo und dem Beispielschlüssel aus der AWS-Doku, neben einem Klon dieses Repos. Die `echo`-Zeile gibt dem Hook, was Claude Code ihm schicken würde; `deny` heißt, dass Claude Code den Befehl nicht ausführt:
+
+```console
+$ git init -q demo && cd demo
+$ git config user.email "1+demo@users.noreply.github.com" && git config user.name "Demo"
+$ git remote add origin https://github.com/your-user/your-public-repo.git
+$ printf 'aws_key=AKIA%s\n' IOSFODNN7EXAMPLE > settings.txt && git add settings.txt
+$ echo '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"Add settings\""}}' | WAECHTER_CONFIG=../commit-guard/config.example.json node ../commit-guard/waechter.mjs
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"waechter: AWS access key in settings.txt. Public repo, commit blocked."}}
+```
+
+**Installation** in Claude Code (braucht Node 18+ und git), danach neu starten:
+
+```
+/plugin marketplace add Stefan-Paun/commit-guard
+/plugin install waechter@waechter
+```
+
+Ohne Konfiguration gilt jedes Repo als privat: Bei einem Schlüssel im Diff fragt Claude Code nach, statt zu blockieren. Für Blocks und die Push-Regeln die öffentlichen Repos eintragen: [Konfiguration](#konfiguration). Andere Wege: [`waechter init` oder von Hand](#installation).
+
+**Was er nicht tut**
+
+- **Die Push-Prüfung liest keinen Inhalt.** Sie sieht Branches, Optionen und Autor-Adressen an. Ein Schlüssel, der schon in einem Commit steckt, etwa in einem von Hand gemachten, geht beim Push durch.
+- `git add … && git commit …` in einem Befehl wird gegen den Stand *vor* dem `add` geprüft, ein dort hinzugefügter Schlüssel wird also übersehen. Claude die beiden Befehle getrennt ausführen lassen.
 
 ## Was geprüft wird
 
