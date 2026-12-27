@@ -218,8 +218,8 @@ const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_AUTHOR_NAME', 'GIT_AUT
 
 // Keys of `git -c key=value` that are passed on to waechter's own git calls (identity, URL rewriting, push target).
 const SAFE_CONFIG = /^(user|author|committer|url|remote|branch)\./i
-// Set in every own git call: no fsmonitor command, no hooks, diffs cover the whole repo and not only the current folder.
-const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotepath=off', '-c', 'diff.relative=false']
+// Set in every own git call: no fsmonitor command, no hooks, no signature program, diffs cover the whole repo and not only the current folder.
+const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotepath=off', '-c', 'diff.relative=false', '-c', 'log.showSignature=false']
 // Environment variables that make git start other programs or add config; removed for own git calls.
 const DANGEROUS_ENV = /^(GIT_EXTERNAL_DIFF|GIT_PAGER|PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|GIT_DIFF_OPTS|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_.*|GIT_CONFIG_VALUE_.*|GIT_CONFIG_SYSTEM|GIT_CONFIG|GIT_TRACE.*|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_ATTR_SOURCE)$/
 

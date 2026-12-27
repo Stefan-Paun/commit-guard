@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, existsSync, chmodSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, existsSync, chmodSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { check, DEFAULT_CONFIG } from '../waechter.mjs'
@@ -82,4 +82,23 @@ test('harmless -c keys (identity) still count: -c user.email makes the author wr
   const { dir } = mk()
   assert.equal(run('git -c user.email=bad@example.org commit -m x', dir)?.decision, 'deny')
   assert.equal(run('git -c user.email=t@users.noreply.github.com commit -m x', dir), undefined)
+})
+test('log.showSignature in the repo config does not start gpg.program during the push check', { skip: !posix }, () => {
+  const { dir, g } = mk()
+  const m = marker('gpg')
+  const script = join(root, 'gpg.sh')
+  writeFileSync(script, `#!/bin/sh\ntouch ${m}\n`)
+  chmodSync(script, 0o755)
+  // a commit with a (made-up) signature header, so git has something to verify
+  const raw = execFileSync('git', ['-C', dir, 'cat-file', 'commit', 'HEAD'], { encoding: 'utf8' })
+  const signed = raw.replace('\n\n', '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n made up\n -----END PGP SIGNATURE-----\n\n')
+  const id = execFileSync('git', ['-C', dir, 'hash-object', '-t', 'commit', '-w', '--stdin'], { input: signed, encoding: 'utf8' }).trim()
+  g('update-ref', 'refs/heads/main', id)
+  g('config', 'gpg.program', script)
+  g('config', 'log.showSignature', 'true')
+  g('log', '-1')
+  assert.equal(existsSync(m), true, 'plain git log does start it')
+  rmSync(m)
+  assert.equal(run('git push origin main', dir), undefined)
+  assert.equal(existsSync(m), false)
 })
