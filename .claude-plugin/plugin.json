@@ -1,6 +1,6 @@
 {
   "name": "waechter",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Claude Code PreToolUse hook that checks git commit/push for secrets, private emails and risky branches",
   "author": {
     "name": "Stefan-Paun"

@@ -69,9 +69,41 @@ export const DEFAULT_CONFIG = {
 export function loadConfig(path) {
   const candidates = [path, process.env.WAECHTER_CONFIG, join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'waechter', 'config.json')]
   for (const p of candidates) {
-    if (p && existsSync(p)) return { ...DEFAULT_CONFIG, ...JSON.parse(readFileSync(p, 'utf8')) }
+    if (!p || !existsSync(p)) continue
+    let own
+    // the messages never quote the file: it may hold private patterns (addresses, phone numbers)
+    try { own = JSON.parse(readFileSync(p, 'utf8')) } catch (e) { throw new ConfigError(p, e instanceof SyntaxError ? 'not valid JSON' : `not readable (${e.code ?? e.name})`) }
+    if (own === null || typeof own !== 'object' || Array.isArray(own)) throw new ConfigError(p, 'must be a JSON object')
+    const problem = regexProblem(own)
+    if (problem) throw new ConfigError(p, problem)
+    return { ...DEFAULT_CONFIG, ...own }
   }
   return { ...DEFAULT_CONFIG }
+}
+
+export class ConfigError extends Error {
+  constructor(path, problem) {
+    super(`config ${path}: ${problem}`)
+    this.name = 'ConfigError'
+  }
+}
+
+const REGEX_FIELDS = ['publicRepoPatterns', 'alwaysAskRepoPatterns', 'privateEmailPatterns', 'privatePathPatterns', 'phonePatterns',
+  'sensitiveFilePatterns', 'allowPaths', 'writeCheckIgnorePaths', 'entropyIgnorePaths']
+
+/** First field whose regexes cannot be used, as text without the pattern itself; undefined if all are fine. */
+function regexProblem(config) {
+  for (const key of [...REGEX_FIELDS, 'requiredEmailPattern']) {
+    const value = config[key]
+    if (value === undefined || (key === 'sensitiveFilePatterns' && value === 'default')) continue
+    const single = key === 'requiredEmailPattern'
+    if (single ? typeof value !== 'string' : !Array.isArray(value)) return `${key} must be ${single ? 'a string' : 'a list of strings'}`
+    for (const [i, source] of (single ? [value] : value).entries()) {
+      const name = single ? key : `${key}[${i}]`
+      if (typeof source !== 'string') return `${name} must be a string`
+      try { new RegExp(source, 'i') } catch { return `${name} is not a valid regex` }
+    }
+  }
 }
 
 const rx = list => list.map(s => new RegExp(s, 'i'))
@@ -607,13 +639,30 @@ export function logDecision(verdict, info, config, now = new Date()) {
   }
 }
 
+/**
+ * Decision while the config is unusable: git push/commit and writes are never let through silently, because the
+ * rules that would apply are unknown. Everything else stays untouched, so a typo does not stop all work.
+ */
+export function checkWithoutConfig(input, problem) {
+  const hint = `waechter: ${problem}. Your own rules are not active until this is fixed (\`waechter doctor\` shows details).`
+  if (input.tool_name !== 'Bash') return { decision: 'ask', rule: 'config-kaputt', kind: input.tool_name, reason: `${hint} Write anyway?` }
+  const info = { seen: [] }
+  const verdict = check(input, { ...DEFAULT_CONFIG }, info) // built-in checks still work, e.g. known secret patterns
+  if (verdict) return { ...verdict, reason: `${verdict.reason} ${hint}` }
+  if (info.seen.length) return { decision: 'ask', rule: 'config-kaputt', kind: info.seen[0].kind, reason: `${hint} Run it anyway?` }
+}
+
 function runHook() {
   let verdict, config
   const info = { seen: [] }
   try {
     const input = JSON.parse(readFileSync(0, 'utf8'))
-    config = loadConfig()
-    verdict = check(input, config, info)
+    let broken
+    try { config = loadConfig() } catch (e) {
+      if (!(e instanceof ConfigError)) throw e
+      broken = e.message
+    }
+    verdict = broken ? checkWithoutConfig(input, broken) : check(input, config, info)
   } catch {
     verdict = { decision: 'ask', rule: 'pruefung-fehlgeschlagen', kind: 'hook', reason: 'waechter: check failed, please decide yourself.' }
   }
