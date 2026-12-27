@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, statSync, symlinkSync, lstatSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { doctor, formatDoctor, parseArgs, claudeDir, configPath, scriptFromCommand, selfTest, STARTER_CONFIG } from '../cli.mjs'
 import { hookCommand } from '../setup.mjs'
@@ -153,11 +153,11 @@ test('help, unknown command and bad options', () => {
 
 test('claudeDir and configPath: option, then environment, then home folder at run time', () => {
   const env = { WAECHTER_CLAUDE_DIR: '/a', CLAUDE_CONFIG_DIR: '/b' }
-  assert.equal(claudeDir({ ziel: '/z' }, env), join('/z'))
-  assert.equal(claudeDir({}, env), join('/a'))
-  assert.equal(claudeDir({}, { CLAUDE_CONFIG_DIR: '/b' }), join('/b'))
+  assert.equal(claudeDir({ ziel: '/z' }, env), resolve('/z'))
+  assert.equal(claudeDir({}, env), resolve('/a'))
+  assert.equal(claudeDir({}, { CLAUDE_CONFIG_DIR: '/b' }), resolve('/b'))
   assert.equal(configPath({}, { XDG_CONFIG_HOME: '/x' }), join('/x', 'waechter', 'config.json'))
-  assert.equal(configPath({ config: '/c.json' }, { WAECHTER_CONFIG: '/w.json' }), join('/c.json'))
+  assert.equal(configPath({ config: '/c.json' }, { WAECHTER_CONFIG: '/w.json' }), resolve('/c.json'))
 })
 
 test('scriptFromCommand', () => {
