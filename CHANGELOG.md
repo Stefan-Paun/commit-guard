@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+- With `skipScanPaths` set, a commit from a subfolder scanned only that subfolder; `diff.relative=true` in the git config had the same effect. The whole index is scanned now, and the globs count from the top of the repo.
+- `skipScanPaths` entries such as `/dist/**` or an empty string switched the content scan off silently. A leading slash now means the top of the repo, empty entries are ignored, and `waechter doctor` reports entries that are empty or point outside the repo.
+- If git cannot produce the diff, waechter asks instead of treating it as empty.
+- `git push` without a remote is checked against the remote git would use (`branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, the only remote, `origin`), and push URLs (`pushurl`) count, also for `origin`.
+- A commit or push in a folder that does not exist yet when the hook runs (`mkdir x && cd x && git commit`, a fresh `git worktree add`, a typo in `cd`) used to pass unchecked. It is unclear now: deny in a public repo, ask otherwise. Run the commit or push as its own command.
+
 ## 0.2.0
 
 ### Upgrading from 0.1.0
