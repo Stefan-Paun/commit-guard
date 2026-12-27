@@ -354,8 +354,16 @@ export const skipGlob = g => String(g ?? '').trim().replace(/^\/+/, '')
 
 const emailOk = (text, config) => new RegExp(config.requiredEmailPattern, 'i').test(text)
 
+// `src/{a,b}.js`, `v{1..3}`: the shell turns this into several words, but git gets asked about the text as it stands
+const BRACES = /\{.*(?:,|\.\.).*\}/s
+const bracesUnclear = words => words.filter(t => BRACES.test(t)).map(t => `"${t}" contains braces that the shell expands; write the names out`)
+
+// --pathspec-from-file, also abbreviated: the paths are in a file or come from stdin
+const pathsFromFile = args => args.some(a => /^--pathspec-fr[a-z-]*(=|$)/.test(a.text))
+
 function checkCommit(args, repo, config) {
   const opts = parseCommitArgs(args)
+  if (pathsFromFile(args)) opts.all = true // scan every tracked file: a superset of what the list can name
   const ctx = repo.ctx
   // `top`: git commits the whole index, so the scan must not depend on the folder the command runs in
   // An empty glob would exclude everything; a leading slash (as in .gitignore) would match nothing.
@@ -627,12 +635,12 @@ export function check(input, config, info) {
     let v
     if (g.sub === 'push') {
       const pa = parsePushArgs(g.args)
-      unclear.push(...pa.unclear)
+      unclear.push(...pa.unclear, ...bracesUnclear(g.args.map(a => a.text)))
       v = checkPush(g.args, ctx, config)
     } else {
       const repo = repoInfo(ctx, config)
       const ca = parseCommitArgs(g.args)
-      unclear.push(...ca.unclear)
+      unclear.push(...ca.unclear, ...bracesUnclear(ca.paths))
       v = repo && checkCommit(g.args, repo, config)
     }
     if (v) verdicts.push({ ...v, kind: `git ${g.sub}`, where: ctx })

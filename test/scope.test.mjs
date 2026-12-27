@@ -288,3 +288,29 @@ test('commit: an ordinary binary file passes, one over the limit asks', () => {
   assert.match(run('git commit -m x', d, { ...cfg, maxDiffMegabytes: 1 })?.reason ?? '', /too large/)
   assert.equal(run('git commit -m x', d, { ...skip('**/*.bin'), maxDiffMegabytes: 1 }), undefined)
 })
+
+// ---- commit: paths the shell or git expands later
+const editedKey = () => { // a.js is tracked and clean in the index, the key is only in the working tree
+  const d = mk(PUBLIC)
+  for (const f of ['src/a.js', 'src/b.js']) stage(d, f, 'fine')
+  g(d, 'commit', '-q', '-m', 'src')
+  writeFileSync(join(d, 'src/a.js'), `key ${fakeKey}\n`)
+  return d
+}
+test('commit/push with {a,b} or {1..3} is unclear, because only the shell knows the names', () => {
+  const d = editedKey()
+  assert.equal(decision('git commit -m x src/a.js', d), 'deny')
+  for (const cmd of ['git commit -m x src/{a,b}.js', 'git commit -m x -- src/{a,b{1..3}}.js', 'git commit -m x src/{a..c}.js', 'git push origin {old,main}']) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, /braces/, cmd)
+  }
+  assert.equal(decision('git commit -m x src/{a,b}.js', mk(PRIVATE)), 'ask')
+  for (const cmd of ['git commit -m "use {a,b}"', 'git commit -m "fix {1..3}" src/b.js', 'git push origin HEAD@{0}:main']) assert.equal(run(cmd, d), undefined, cmd)
+})
+test('commit --pathspec-from-file scans the working tree like -a', () => {
+  const d = editedKey()
+  writeFileSync(join(d, 'list'), 'src/a.js\n')
+  assert.equal(run('git commit -m x', d), undefined, 'nothing staged')
+  for (const o of ['--pathspec-from-file=list', '--pathspec-from-file list', '--pathspec-fr=list', '--pathspec-from-file=-']) assert.equal(decision(`git commit -m x ${o}`, d), 'deny', o)
+})
