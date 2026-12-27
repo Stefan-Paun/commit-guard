@@ -528,6 +528,9 @@ export function check(input, config, info) {
     }
     if (dir === null) { unclear.push('the directory is unknown after a cd with a variable or "cd -"'); return }
     const ctx = ctxOf(dir, g, assigns)
+    // Created earlier in the same command, or a typo (then the shell stays where it is): git cannot be asked about it now.
+    const missing = [ctx.dir, ctx.gitDir, ctx.workTree].find(p => p !== undefined && !existsSync(p))
+    if (missing !== undefined) { unclear.push(`${missing} does not exist yet, so git ${g.sub} there cannot be checked; run git ${g.sub} as its own command once it exists`); return }
     info?.seen?.push({ kind: `git ${g.sub}`, where: ctx })
     let v
     if (g.sub === 'push') {

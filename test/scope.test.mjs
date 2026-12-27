@@ -144,3 +144,27 @@ test('push counts every pushurl, also for origin', () => {
   g(d, 'remote', 'set-url', '--add', '--push', 'origin', PUBLIC)
   for (const cmd of ['git push --all origin', 'git push --all', 'git push origin old']) assert.equal(decision(cmd, d), 'deny', cmd)
 })
+
+// ---- a directory that does not exist yet when the hook runs
+test('commit/push in a directory that does not exist yet is unclear, not allowed', () => {
+  const d = mk(PUBLIC)
+  const priv = mk(PRIVATE)
+  stage(d, 'k.txt', 'key ' + fakeKey)
+  const commands = [
+    'mkdir -p new && cd new && git commit -m x',
+    'cd typo; git push origin old',
+    'git worktree add ../wt old && cd ../wt && git push origin old',
+    'git worktree add ../wt old && git -C ../wt push origin old',
+    'git --git-dir=../wt/.git push origin old',
+    'GIT_DIR=../wt/.git git commit -m x',
+    'git --work-tree=../wt commit -m x',
+  ]
+  for (const c of commands) {
+    const v = run(c, d)
+    assert.equal(v?.decision, 'deny', c)
+    if (!c.includes('work-tree')) assert.match(v.reason, /does not exist yet.*own command/, c)
+    assert.equal(decision(c, priv), 'ask', c)
+  }
+  assert.equal(run('mkdir -p new && cd new && ls', d), undefined, 'only commit and push matter')
+  assert.equal(run('cd sub && git push origin main', d), undefined)
+})
