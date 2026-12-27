@@ -141,9 +141,10 @@ export function lineDiff(before, after) {
 
 // Expected type per config key. Unknown keys are reported as warnings, not errors,
 // so a config written for a newer waechter still passes.
-const REGEX_LISTS = ['publicRepoPatterns', 'alwaysAskRepoPatterns', 'privateEmailPatterns', 'privatePathPatterns', 'phonePatterns', 'writeCheckIgnorePaths', 'sensitiveFilePatterns', 'allowPaths']
+const REGEX_LISTS = ['publicRepoPatterns', 'alwaysAskRepoPatterns', 'privateEmailPatterns', 'privatePathPatterns', 'phonePatterns', 'writeCheckIgnorePaths', 'sensitiveFilePatterns', 'allowPaths', 'entropyIgnorePaths']
 const STRING_LISTS = ['blockedBranches', 'skipScanPaths']
-const WRITE_CHECK = ['aus', 'warnen', 'blocken']
+const WRITE_CHECK = ['aus', 'warnen', 'blocken'] // same values for writeCheck and entropyCheck
+const POSITIVE_NUMBERS = ['maxDiffMegabytes', 'writeCheckMaxBytes', 'entropyHexThreshold', 'entropyBase64Threshold', 'entropyMinLength', 'entropyHintLength']
 
 /**
  * Checks a parsed config object field by field.
@@ -167,10 +168,10 @@ export function validateConfig(config) {
     } else if (key === 'requiredEmailPattern') {
       if (typeof value !== 'string') errors.push('requiredEmailPattern: must be a string (regex)')
       else try { new RegExp(value, 'i') } catch (e) { errors.push(`requiredEmailPattern: invalid regex (${e.message})`) }
-    } else if (key === 'maxDiffMegabytes' || key === 'writeCheckMaxBytes') {
+    } else if (POSITIVE_NUMBERS.includes(key)) {
       if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) errors.push(`${key}: must be a positive number`)
-    } else if (key === 'writeCheck') {
-      if (!WRITE_CHECK.includes(value)) errors.push(`writeCheck: must be one of ${WRITE_CHECK.map(v => `"${v}"`).join(', ')}`)
+    } else if (key === 'writeCheck' || key === 'entropyCheck') {
+      if (!WRITE_CHECK.includes(value)) errors.push(`${key}: must be one of ${WRITE_CHECK.map(v => `"${v}"`).join(', ')}`)
     } else if (!(key in DEFAULT_CONFIG)) {
       warnings.push(`${key}: unknown field (typo? it is ignored)`)
     }
