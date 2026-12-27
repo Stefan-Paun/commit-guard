@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+- Windows: the write check skipped files when the path contained a short name (`RUNNER~1`), because it did not match the long path git reports. Secrets were let through silently.
+- Windows: `cd /c/dir` (Git Bash) is resolved to `C:\dir`; `writeCheckIgnorePaths` always sees forward slashes.
+- Files whose name starts with two dots (`..name`) are no longer treated as outside the repo.
+
 ### Added
 - Audit log (`audit.mjs`, default on, `auditLog: false` switches it off): one JSON line per warning/block with time, decision, rule, repo folder name and kind of command only; rotation after `auditMaxBytes`, three generations, user-only file rights. `auditAllowed`, `auditFullPath`, `auditDir` are opt-in.
 - `waechter report [--tage N] [--repo NAME] [--format text|json|md]` and `waechter report --leeren` (moves the log aside).

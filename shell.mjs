@@ -2,7 +2,8 @@
 // It is NOT a shell: nothing is executed and no variable is evaluated. It splits
 // a command line into simple commands, looks through common wrappers and
 // `bash -c`, and marks everything it cannot understand as "unclear".
-import { resolve } from 'node:path'
+import { posix, win32 } from 'node:path'
+import { nativePath } from './gitargs.mjs'
 
 export const MAX_SHELL_DEPTH = 8 // nesting limit for `bash -c '...'`
 const HARD_DEPTH = 50 // protects the recursion itself
@@ -379,6 +380,8 @@ function finalize(words, scope, ctx, depth) {
  * (scoped: a `cd` inside ( ) or $( ) does not leak out). `null` = unknown.
  */
 export function trackDirs(commands, cwd, opts = {}) {
+  const platform = opts.platform ?? process.platform
+  const { resolve } = platform === 'win32' ? win32 : posix
   const entries = []
   const inScope = (outer, inner) => outer.length <= inner.length && outer.every((v, k) => inner[k] === v)
   for (const cmd of commands) {
@@ -393,7 +396,7 @@ export function trackDirs(commands, cwd, opts = {}) {
         const a = args[k]
         if (!a) target = opts.home ? resolve(opts.home) : null
         else if (a.dyn || a.text === '-') target = null
-        else target = resolve(cmd.dir, a.text)
+        else target = resolve(cmd.dir, nativePath(a.text, platform))
       }
       entries.push({ scope: cmd.scope, dir: target })
     }

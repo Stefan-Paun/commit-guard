@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, dirname, resolve, relative, basename } from 'node:path'
+import { join, dirname, resolve, relative, basename, isAbsolute, sep } from 'node:path'
 import { parseShell, trackDirs } from './shell.mjs'
 import { parseGit, parseCommitArgs, parsePushArgs, refNames, gitContext } from './gitargs.mjs'
 import { fileURLToPath } from 'node:url'
@@ -302,10 +302,13 @@ function checkWrite(input, config, info) {
   const repo = repoAt({ dir, config }, config)
   if (!repo?.isPublic) return
   info?.seen?.push({ kind: input.tool_name, where: { dir: repo.top, top: repo.top } })
-  // git reports the real path (macOS: /var -> /private/var), so resolve symlinks before comparing
-  const realAbs = join(realpathSync(dir), relative(dir, abs))
-  const rel = relative(repo.top, realAbs)
-  if (rel.startsWith('..')) return
+  // git reports the real path (macOS: /var -> /private/var, Windows: RUNNER~1 -> runneradmin), so compare real paths.
+  // Only the native variant expands Windows short names; without it the file looked as if it were outside the repo.
+  const top = realpathSync.native(repo.top)
+  const realAbs = join(realpathSync.native(dir), relative(dir, abs))
+  const relNative = relative(top, realAbs)
+  if (relNative === '..' || relNative.startsWith('..' + sep) || isAbsolute(relNative)) return
+  const rel = relNative.split(sep).join('/') // ignore patterns and messages use forward slashes everywhere
   if (rx(config.writeCheckIgnorePaths ?? []).some(r => r.test(rel))) return
   const max = Number.isFinite(config.writeCheckMaxBytes) ? config.writeCheckMaxBytes : 1000000
   const patterns = buildPatterns(config, true)
