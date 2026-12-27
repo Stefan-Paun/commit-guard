@@ -6,7 +6,7 @@ import { readFileSync, existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, dirname, resolve, relative, basename, isAbsolute, sep } from 'node:path'
 import { parseShell, trackDirs } from './shell.mjs'
-import { parseGit, parseCommitArgs, parsePushArgs, refNames, gitContext } from './gitargs.mjs'
+import { parseGit, parseCommitArgs, parsePushArgs, parseRefspec, refNames, gitContext } from './gitargs.mjs'
 import { fileURLToPath } from 'node:url'
 import { scanEntropyDiff, scanEntropyText, isGeneratedFile, entropyOptions, ENTROPY_DEFAULTS } from './entropy.mjs'
 import { makeEntry, writeEntry, NO_REPO } from './audit.mjs'
@@ -289,9 +289,12 @@ function repoInfo(ctx, config, target) {
   if (gitStr(ctx, ['rev-parse', '--git-dir']) === undefined) return undefined
   const origin = gitStr(ctx, ['remote', 'get-url', 'origin']) ?? ''
   const urls = [origin]
-  if (target !== undefined) urls.push(...pushUrls(ctx, target ?? defaultPushRemote(ctx)))
+  if (target !== undefined) {
+    target ??= defaultPushRemote(ctx)
+    urls.push(...pushUrls(ctx, target))
+  }
   return {
-    ctx, remote: origin,
+    ctx, remote: origin, target,
     isPublic: urls.some(u => rx(config.publicRepoPatterns).some(r => r.test(u))),
     alwaysAsk: urls.some(u => rx(config.alwaysAskRepoPatterns).some(r => r.test(u))),
   }
@@ -378,6 +381,15 @@ function checkCommit(args, repo, config) {
     : { decision: 'ask', rule, reason: `${text}. Commit anyway?` }
 }
 
+/** What the target remote's settings add to the push: `mirror` acts like --mirror; `push` refspecs count when the command names none. */
+function applyRemoteSettings(ctx, push, target) {
+  if (gitStr(ctx, ['config', '--type=bool', '--get', `remote.${target}.mirror`]) === 'true') push.mirror = true
+  if (push.refspecs.length || push.tags) return
+  const values = (gitStr(ctx, ['config', '--get-all', `remote.${target}.push`]) ?? '').split('\n').filter(Boolean)
+  push.refspecs = values.map(parseRefspec)
+  push.forceKinds.push(...push.refspecs.filter(s => s.force).map(s => '+' + s.src))
+}
+
 function checkPush(args, ctxIn, config) {
   const push = parsePushArgs(args)
   const repo = repoInfo(ctxIn, config, push.remote)
@@ -385,8 +397,9 @@ function checkPush(args, ctxIn, config) {
   const ctx = repo.ctx
 
   if (repo.isPublic) {
+    applyRemoteSettings(ctx, push, repo.target)
     if (push.all || push.mirror)
-      return { decision: 'deny', rule: 'all-mirror', reason: 'waechter: --all/--mirror on a public repo would upload every local branch.' }
+      return { decision: 'deny', rule: 'all-mirror', reason: 'waechter: --all/--mirror (or a remote set to mirror) on a public repo would upload every local branch.' }
     const wild = push.refspecs.filter(s => s.glob)
     if (wild.length)
       return { decision: 'deny', rule: 'wildcard-refspec', reason: `waechter: refspec ${wild.map(s => s.raw).join(', ')} contains a wildcard and may upload several branches.` }

@@ -145,6 +145,26 @@ test('push counts every pushurl, also for origin', () => {
   for (const cmd of ['git push --all origin', 'git push --all', 'git push origin old']) assert.equal(decision(cmd, d), 'deny', cmd)
 })
 
+test('push honours remote.<name>.mirror and remote.<name>.push of the target', () => {
+  const d = mk(PUBLIC)
+  g(d, 'remote', 'add', 'backup', PRIVATE)
+  assert.equal(run('git push', d), undefined)
+  g(d, 'config', 'remote.origin.mirror', 'yes')
+  assert.match(run('git push', d)?.reason ?? '', /mirror/)
+  g(d, 'config', 'remote.origin.mirror', 'false')
+  assert.equal(run('git push', d), undefined)
+  assert.match(run('git -c remote.origin.mirror=true push', d)?.reason ?? '', /mirror/)
+  for (const [value, reason] of [['refs/heads/*:refs/heads/*', /wildcard/], ['refs/heads/old', /blocked list/], ['main:old', /blocked list/]]) {
+    g(d, 'config', 'remote.origin.push', value)
+    for (const cmd of ['git push', 'git push origin']) assert.match(run(cmd, d)?.reason ?? '', reason, `${value}: ${cmd}`)
+    for (const cmd of ['git push origin main', 'git push --tags', 'git push backup']) assert.equal(run(cmd, d), undefined, `${value}: ${cmd}`) // git ignores the setting here
+  }
+  g(d, 'config', 'remote.origin.push', 'main')
+  g(d, 'config', '--add', 'remote.origin.push', '+main')
+  assert.equal(run('git push', d), undefined)
+  assert.match(run('git push', d, { ...cfg, blockForcePush: true })?.reason ?? '', /force push/)
+})
+
 // ---- a directory that does not exist yet when the hook runs
 test('commit/push in a directory that does not exist yet is unclear, not allowed', () => {
   const d = mk(PUBLIC)
