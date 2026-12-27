@@ -103,3 +103,44 @@ test('first commit with -a and with paths does not count as unreadable', () => {
   stage(d, 'a.txt', 'fine')
   for (const cmd of ['git commit -m x', 'git commit -am x', 'git commit -m x a.txt']) assert.equal(run(cmd, d, skip('**/*.min.js')), undefined, cmd)
 })
+
+// ---- push: the remote git would really use
+test('push without a remote follows pushRemote, pushDefault and the branch remote', () => {
+  const d = mk(PRIVATE)
+  g(d, 'remote', 'add', 'pub', PUBLIC)
+  g(d, 'remote', 'add', 'costly', 'git@github.com:example/costly.git')
+  assert.equal(run('git push --all', d), undefined, 'origin is private')
+  const settings = [['branch.main.remote', 'pub'], ['remote.pushDefault', 'pub'], ['branch.main.pushRemote', 'pub']]
+  for (const [key, value] of settings) {
+    g(d, 'config', key, value)
+    assert.equal(decision('git push --all', d), 'deny', key)
+    g(d, 'config', '--unset', key)
+    assert.equal(decision(`git -c ${key}=${value} push --all`, d), 'deny', `-c ${key}`)
+  }
+  // order: branch.*.pushRemote beats remote.pushDefault beats branch.*.remote
+  g(d, 'config', 'branch.main.remote', 'pub')
+  g(d, 'config', 'remote.pushDefault', 'costly')
+  assert.equal(decision('git push --all', d), 'ask')
+  g(d, 'config', 'branch.main.pushRemote', 'origin')
+  assert.equal(run('git push --all', d), undefined)
+  // a tag with the name of the branch does not confuse the lookup
+  g(d, 'update-ref', 'refs/tags/main', 'HEAD')
+  assert.equal(run('git push --all', d), undefined)
+  // the remote belongs to the current branch
+  g(d, 'config', '--unset', 'remote.pushDefault')
+  g(d, 'config', 'branch.old.remote', 'pub')
+  g(d, 'checkout', '-q', 'old')
+  assert.match(run('git push', d)?.reason ?? '', /blocked list/)
+})
+test('push without a remote uses the only remote even if it is not called origin', () => {
+  const d = mk(PUBLIC)
+  g(d, 'remote', 'rename', 'origin', 'upstream')
+  assert.equal(decision('git push --all', d), 'deny')
+})
+test('push counts every pushurl, also for origin', () => {
+  const d = mk(PRIVATE)
+  g(d, 'remote', 'set-url', '--push', 'origin', PRIVATE)
+  assert.equal(run('git push --all origin', d), undefined)
+  g(d, 'remote', 'set-url', '--add', '--push', 'origin', PUBLIC)
+  for (const cmd of ['git push --all origin', 'git push --all', 'git push origin old']) assert.equal(decision(cmd, d), 'deny', cmd)
+})

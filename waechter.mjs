@@ -213,8 +213,8 @@ const tooBig = config => ({ decision: 'ask', rule: 'diff-zu-gross', reason: `wae
 // Environment variables from `VAR=x git ...` that change what git would do.
 const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL'])
 
-// Keys of `git -c key=value` that are passed on to waechter's own git calls (identity, URL rewriting).
-const SAFE_CONFIG = /^(user|author|committer|url|remote)\./i
+// Keys of `git -c key=value` that are passed on to waechter's own git calls (identity, URL rewriting, push target).
+const SAFE_CONFIG = /^(user|author|committer|url|remote|branch)\./i
 // Set in every own git call: no fsmonitor command, no hooks, diffs cover the whole repo and not only the current folder.
 const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotepath=off', '-c', 'diff.relative=false']
 // Environment variables that make git start other programs or add config; removed for own git calls.
@@ -261,18 +261,32 @@ function gitEnv(assigns) {
   return env
 }
 
-function urlOf(ctx, remote) {
-  if (remote === null || remote === undefined) return undefined
-  if (/[:/\\]/.test(remote)) return remote // a URL or path instead of a remote name
-  return gitStr(ctx, ['remote', 'get-url', '--push', remote])
+/** URLs a push to `remote` goes to (a remote can have several push URLs). */
+function pushUrls(ctx, remote) {
+  if (/[:/\\]/.test(remote)) return [remote] // a URL or path instead of a remote name
+  return (gitStr(ctx, ['remote', 'get-url', '--push', '--all', remote]) ?? '').split('\n')
 }
 
-/** `target` = remote named on the command line; public/always-ask count if origin OR the target matches. */
+/** The remote `git push` uses when none is named, looked up in the same order as git does. */
+function defaultPushRemote(ctx) {
+  const setting = key => gitStr(ctx, ['config', '--get', key])
+  // full ref name: --short would say heads/main when a tag of the same name exists
+  const branch = gitStr(ctx, ['symbolic-ref', '-q', 'HEAD'])?.replace(/^refs\/heads\//, '')
+  const named = (branch && setting(`branch.${branch}.pushRemote`)) || setting('remote.pushDefault') || (branch && setting(`branch.${branch}.remote`))
+  if (named) return named
+  const remotes = (gitStr(ctx, ['remote']) ?? '').split('\n')
+  return remotes.length === 1 && remotes[0] ? remotes[0] : 'origin'
+}
+
+/**
+ * `target` only for a push: the remote named on the command line, null = none named.
+ * Public/always-ask count if origin OR the push target matches.
+ */
 function repoInfo(ctx, config, target) {
   if (gitStr(ctx, ['rev-parse', '--git-dir']) === undefined) return undefined
   const origin = gitStr(ctx, ['remote', 'get-url', 'origin']) ?? ''
   const urls = [origin]
-  if (target && target !== 'origin') urls.push(urlOf(ctx, target) ?? '')
+  if (target !== undefined) urls.push(...pushUrls(ctx, target ?? defaultPushRemote(ctx)))
   return {
     ctx, remote: origin,
     isPublic: urls.some(u => rx(config.publicRepoPatterns).some(r => r.test(u))),
