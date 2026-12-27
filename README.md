@@ -85,6 +85,23 @@ The fixed patterns only know known key formats. With `entropyCheck` the hook als
 - The message names file and line and masks the value (first 4 characters + length); the value itself is never printed.
 - **Measured:** the test corpus (`test/entropy.test.mjs`) has 50 made-up secrets in realistic assignments (base62, base64, base64url and hex, 20 to 64 characters, generated at run time) and 44 lines that must not alarm (git hashes, checksums, integrity values, lockfile lines, UUIDs, base64 images, long words, identifiers, paths, an SSH public key, placeholders, numbers). Result: **50/50 found (100 %), 0/44 false alarms**; the test requires at least 90 % and at most 2. On random strings of 20 characters about 3 % are missed (mostly because they look like words); from 32 characters on less than 1 %.
 
+## Audit log and `waechter report`
+
+waechter keeps a small local log of its decisions so you can see whether it helps and where it gets in the way.
+
+- **What is logged:** one JSON line per warning (`ask`) or block (`deny`) with exactly five fields: `zeit` (ISO time), `entscheidung` (`geblockt`, `gewarnt`, with `auditAllowed` also `erlaubt`), `regel` (fixed list, e.g. `gesperrter-branch`, `geheimnis`, `force-push`, `unklarer-befehl`), `repo` (folder name of the repo, the full path only with `auditFullPath`) and `befehl` (kind only: `git push`, `git commit`, `Write`, `anderes Programm`, …).
+- **What is never logged:** the command itself, commit messages, file names or contents, the reason text, secret values (not even masked), remote URLs. Fields come from an allow list and are length-capped.
+- **Where:** `auditDir`, else `$XDG_DATA_HOME/waechter/audit.jsonl`, else `~/.local/share/waechter/audit.jsonl` (Windows: `%USERPROFILE%\.local\share\waechter`). Folder `0700`, file `0600`. After `auditMaxBytes` (default 1 MB) the file is rotated; three generations (`.1`–`.3`) are kept.
+- **Robust:** the log is written after the hook has answered; a failure never changes or blocks the decision, it is reported once on stderr. Parallel hooks append whole lines (two hooks rotating at the same moment may mix up an old generation; the current lines stay intact). Without a readable config nothing is logged.
+- **Switch off:** `"auditLog": false`.
+
+```
+node waechter.mjs report [--tage 7] [--repo NAME] [--format text|json|md]
+node waechter.mjs report --leeren
+```
+
+The report shows sums per decision, rule and repo, a small text chart per day, the last 10 cases and rules that warn especially often (at least 5 warnings and a quarter of all warnings: candidates for an exception). Broken lines are skipped and counted. `--tage 0` covers everything. `--leeren` moves the log (all generations) to `audit.jsonl….sicherung-<time>` instead of deleting it. Installed via npm, `waechter report` works the same.
+
 ## Install
 
 Requires Node 18+ (`node` on your `PATH`) and git.
@@ -174,7 +191,7 @@ The default config path is `%USERPROFILE%\.config\waechter\config.json`; set `XD
 npm test
 ```
 
-Modules: `shell.mjs` (tokenizer), `gitargs.mjs` (git options, push, refspecs), `entropy.mjs` (entropy check), `waechter.mjs` (checks and hook), `setup.mjs` (merging the hook into settings, config validation, no file access) and `cli.mjs` (`init`, `doctor`). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporary repos, made-up data), `test/waechter.test.mjs`, `test/setup.test.mjs`, `test/cli.test.mjs` (home folder bent to a temporary folder, never the real `~/.claude`), `test/entropy.test.mjs` and `test/entropy-check.test.mjs` (entropy check with corpus). A CI matrix (ubuntu/macos/windows x Node 18/20/22) is in `.github/workflows/test.yml`.
+Modules: `shell.mjs` (tokenizer), `gitargs.mjs` (git options, push, refspecs), `entropy.mjs` (entropy check), `waechter.mjs` (checks and hook), `audit.mjs` (log), `report.mjs` (`waechter report`), `setup.mjs` (merging the hook into settings, config validation, no file access) and `cli.mjs` (`init`, `doctor`). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporary repos, made-up data), `test/waechter.test.mjs`, `test/setup.test.mjs`, `test/cli.test.mjs` (home folder bent to a temporary folder, never the real `~/.claude`), `test/entropy.test.mjs` and `test/entropy-check.test.mjs` (entropy check with corpus), `test/audit.test.mjs` (log and report, always in a temp folder). A CI matrix (ubuntu/macos/windows x Node 18/20/22) is in `.github/workflows/test.yml`.
 
 ## License
 

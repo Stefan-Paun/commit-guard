@@ -144,7 +144,8 @@ export function lineDiff(before, after) {
 const REGEX_LISTS = ['publicRepoPatterns', 'alwaysAskRepoPatterns', 'privateEmailPatterns', 'privatePathPatterns', 'phonePatterns', 'writeCheckIgnorePaths', 'sensitiveFilePatterns', 'allowPaths', 'entropyIgnorePaths']
 const STRING_LISTS = ['blockedBranches', 'skipScanPaths']
 const WRITE_CHECK = ['aus', 'warnen', 'blocken'] // same values for writeCheck and entropyCheck
-const POSITIVE_NUMBERS = ['maxDiffMegabytes', 'writeCheckMaxBytes', 'entropyHexThreshold', 'entropyBase64Threshold', 'entropyMinLength', 'entropyHintLength']
+const POSITIVE_NUMBERS = ['maxDiffMegabytes', 'writeCheckMaxBytes', 'entropyHexThreshold', 'entropyBase64Threshold', 'entropyMinLength', 'entropyHintLength', 'auditMaxBytes']
+const BOOLEANS = ['blockForcePush', 'auditLog', 'auditAllowed', 'auditFullPath']
 
 /**
  * Checks a parsed config object field by field.
@@ -163,8 +164,10 @@ export function validateConfig(config) {
         if (!REGEX_LISTS.includes(key)) return
         try { new RegExp(s, 'i') } catch (e) { errors.push(`${key}[${i}]: invalid regex (${e.message})`) }
       })
-    } else if (key === 'blockForcePush') {
-      if (typeof value !== 'boolean') errors.push('blockForcePush: must be true or false')
+    } else if (BOOLEANS.includes(key)) {
+      if (typeof value !== 'boolean') errors.push(`${key}: must be true or false`)
+    } else if (key === 'auditDir') {
+      if (typeof value !== 'string') errors.push('auditDir: must be a string (folder)')
     } else if (key === 'requiredEmailPattern') {
       if (typeof value !== 'string') errors.push('requiredEmailPattern: must be a string (regex)')
       else try { new RegExp(value, 'i') } catch (e) { errors.push(`requiredEmailPattern: invalid regex (${e.message})`) }

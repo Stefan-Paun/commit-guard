@@ -156,3 +156,10 @@ test('validateConfig: entropy fields', () => {
   assert.match(validateConfig({ entropyIgnorePaths: ['('] }).errors[0], /invalid regex/)
   assert.match(validateConfig({ entropyHintLength: '32' }).errors[0], /positive number/)
 })
+
+test('validateConfig: audit fields', () => {
+  assert.deepEqual(validateConfig({ auditLog: false, auditAllowed: true, auditFullPath: false, auditDir: '', auditMaxBytes: 5000 }), { errors: [], warnings: [] })
+  assert.match(validateConfig({ auditLog: 'nein' }).errors[0], /^auditLog: must be true or false/)
+  assert.match(validateConfig({ auditDir: 5 }).errors[0], /must be a string/)
+  assert.match(validateConfig({ auditMaxBytes: 0 }).errors[0], /positive number/)
+})

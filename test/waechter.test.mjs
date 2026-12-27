@@ -100,7 +100,7 @@ test('hook still checks when started through a symlinked directory', () => {
   const link = join(mkdtempSync(join(tmpdir(), 'wl-')), 'plugin')
   symlinkSync(root, link, 'junction') // junction: works on Windows without extra rights, ignored elsewhere
   const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'eval x' }, cwd: tmpdir() })
-  const env = { ...process.env, WAECHTER_CONFIG: '', XDG_CONFIG_HOME: join(link, 'none') }
+  const env = { ...process.env, WAECHTER_CONFIG: '', XDG_CONFIG_HOME: join(link, 'none'), XDG_DATA_HOME: join(link, '..', 'data') }
   const out = execFileSync(process.execPath, [join(link, 'waechter.mjs')], { input, env, encoding: 'utf8' })
   assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, 'ask')
 })

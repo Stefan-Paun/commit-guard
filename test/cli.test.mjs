@@ -14,7 +14,7 @@ const temp = () => mkdtempSync(join(tmpdir(), 'waechter-cli-'))
 // Environment of every CLI run: home folder bent to a temp folder, no inherited config paths.
 function envFor(home, extra = {}) {
   const env = { ...process.env, HOME: home, USERPROFILE: home, ...extra }
-  for (const k of ['XDG_CONFIG_HOME', 'WAECHTER_CONFIG', 'WAECHTER_CLAUDE_DIR', 'CLAUDE_CONFIG_DIR']) if (!(k in extra)) delete env[k]
+  for (const k of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'WAECHTER_CONFIG', 'WAECHTER_CLAUDE_DIR', 'CLAUDE_CONFIG_DIR']) if (!(k in extra)) delete env[k]
   return env
 }
 function run(args, home, extra = {}, input = '') {
@@ -318,4 +318,10 @@ test('init --entfernen leaves foreign hooks with similar names alone', () => {
   const r = run(['init', '--entfernen', '--ziel', ziel, '--ja'], home)
   assert.match(r.out, /No waechter entry found/)
   assert.deepEqual(JSON.parse(readFileSync(join(ziel, 'settings.json'), 'utf8')), foreign)
+})
+
+test('doctor self-test leaves no audit log behind', () => {
+  const home = temp()
+  run(['doctor', '--json'], home)
+  assert.equal(existsSync(join(home, '.local', 'share', 'waechter')), false)
 })

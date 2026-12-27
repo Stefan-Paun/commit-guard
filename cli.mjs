@@ -27,6 +27,7 @@ Usage:
   waechter init [--ziel <dir>] [--config <file>] [--matcher <m>] [--trocken] [--ja]
   waechter init --entfernen [--ziel <dir>] [--trocken] [--ja]
   waechter doctor [--ziel <dir>] [--config <file>] [--json]
+  waechter report [--tage <n>] [--repo <name>] [--format text|json|md] [--leeren]
 
   --ziel, --target     Claude Code settings folder (default: $WAECHTER_CLAUDE_DIR,
                        $CLAUDE_CONFIG_DIR or ~/.claude)
@@ -221,7 +222,7 @@ export function selfTest(script, gitCmd = 'git') {
     writeFileSync(join(repo, 'f.txt'), `key=${fakeKey}\n`)
     g('add', 'f.txt')
     const cfg = join(dir, 'config.json')
-    writeFileSync(cfg, JSON.stringify({ publicRepoPatterns: ['waechter-selbsttest/public'] }))
+    writeFileSync(cfg, JSON.stringify({ publicRepoPatterns: ['waechter-selbsttest/public'], auditLog: false }))
     const run = command => {
       const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: repo })
       const stdout = execFileSync(process.execPath, [script], {

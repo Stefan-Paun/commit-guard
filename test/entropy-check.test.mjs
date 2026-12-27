@@ -167,3 +167,10 @@ test('an ignore file staged together with a secret does not hide it', () => {
   assert.match(soft.reason, /high entropy/)
   assert.equal(commit(dir, cfg()).decision, 'ask') // entropy off: the changed list alone still asks
 })
+
+test('audit rules: entropy, sensitive file and allow list have their own names', () => {
+  assert.equal(commit(staged(PUBLIC, { 'a.txt': `API_TOKEN=${VALUE}\n` }), cfg({ entropyCheck: 'warnen' })).rule, 'entropie')
+  assert.equal(commit(staged(PUBLIC, { 'a.txt': `API_TOKEN=${VALUE}\n` }), cfg({ entropyCheck: 'blocken' })).rule, 'entropie')
+  assert.equal(commit(staged(PUBLIC, { 'server.pem': 'x\n' }), cfg({ sensitiveFilePatterns: 'default' })).rule, 'sensible-datei')
+  assert.equal(commit(staged(PUBLIC, { '.waechter-ignore': 'a/**\n' }), cfg()).rule, 'ausnahmeliste')
+})
