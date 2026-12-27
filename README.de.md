@@ -6,7 +6,9 @@ Abhängigkeitsfreier [Claude-Code](https://claude.com/claude-code)-`PreToolUse`-
 
 ## Was geprüft wird
 
-- **Commit:** hinzugefügte Zeilen auf 7 eingebaute Schlüsselmuster (Anthropic, OpenAI, ElevenLabs, GitHub, AWS, Twilio, privater Schlüssel) sowie konfigurierbar auf private E-Mail-Adressen, Telefonnummern und private Pfade (nur öffentliche Repos). In öffentlichen Repos muss der Autor zur noreply-Adresse passen.
+- **Commit:** hinzugefügte Zeilen auf 10 eingebaute Schlüsselmuster (Anthropic, OpenAI, ElevenLabs, GitHub, AWS, Twilio, privater Schlüssel auch PGP, Slack, Stripe live, Google API; `sk-` mitten in Wörtern wie `disk-encryption-…` zählt nicht) sowie konfigurierbar auf private E-Mail-Adressen, Telefonnummern und private Pfade (nur öffentliche Repos). In öffentlichen Repos muss der Autor zur noreply-Adresse passen.
+- **Sensible Dateinamen** (`sensitiveFilePatterns`, **Standard aus**): ganze Dateien, die ein Inhaltsmuster nicht trifft. Gestagte Namen (mit `-a` oder Pfaden: die geänderten Dateien) werden gegen Regexe geprüft und als `Sensitive file: <Pfad>` gemeldet; gelöschte Dateien zählen nicht. `"sensitiveFilePatterns": "default"` nimmt die empfohlene Liste (`.env` und `.env.*` außer `.example`/`.sample`/`.template`, `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`, `*.pem`, `*.p12`, `*.pfx`, `*.keychain`, `*.kdbx`, `.npmrc`, `.netrc`, `credentials.json`), eine eigene Regex-Liste geht auch, `[]` schaltet ab.
+- **Fehlalarme / Allowlist:** `allowPaths` in der Config (Regexe auf den Repo-Pfad) und `.waechter-ignore` in der Repo-Wurzel (je Zeile ein Glob wie `test/fixtures/**` – `**` beliebig tief, `*` ein Ordner, ohne `/` in jedem Ordner – oder `pattern:<Name>@<Glob>` für ein Muster, z. B. `pattern:Twilio SID@docs/*.md`; die Entropie-Prüfung heißt `High entropy`; `#` = Kommentar). Es zählt nur die **committete** Fassung von `.waechter-ignore`, und ein Commit, der sie anlegt oder ändert, fragt immer nach (`ignore list changed`), damit Claude den Wächter nicht unbemerkt stummschaltet.
 - **Push:** in öffentlichen Repos werden `--all`/`--mirror`, Wildcard-Refspecs, gesperrte Branches und Commits (auch mit `--tags`) mit falscher Autor-Adresse blockiert. Bei Refspecs zählen Quelle **und** Ziel (`HEAD:old`, `HEAD:refs/heads/old`, `+old`, `:old`, `--delete origin old`); ein leerer Push oder `HEAD` meint den aktuellen Branch. Bestimmte Remotes fragen immer nach; wer an ein anderes Remote als `origin` pusht (Name, `--repo` oder URL), dessen URL zählt zusätzlich.
 - **Force-Push** (`blockForcePush`, **Standard aus**): mit `true` blockieren öffentliche Repos `--force`, `-f` (auch `-uf`), `--force-with-lease`, `--force-if-includes` und `+ref`.
 - **Befehle lesen:** statt einer Regex zerlegt ein kleiner eigener Shell-Zerleger (`shell.mjs`, keine Abhängigkeiten) den Befehl: Anführungszeichen, `&&` `||` `;` `|` Zeilenumbruch, `( )`, `$( )`, Backticks, Heredocs, `VAR=x`, `env`, `sudo`, `time`, `nohup`, `cd` (auch in Unterkontexten) und `bash -c`/`sh -c`/`zsh -c` (bis 8 Ebenen). `gitargs.mjs` liest globale git-Optionen (`-C` mehrfach und in Anführungszeichen, `-c k=v`, `--git-dir`, `--work-tree`, `GIT_DIR=`), sodass genau das Repo geprüft wird, das git benutzen würde.
@@ -28,7 +30,76 @@ Mit `writeCheck` prüft der Hook auch `Write`, `Edit`, `MultiEdit` und `Notebook
 
 Matcher: `"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit"`.
 
+## Entropie-Prüfung (optional)
+
+Die festen Muster kennen nur bekannte Schlüsselformate. Mit `entropyCheck` sucht der Hook zusätzlich nach **unbekannten Geheimnissen**: langen Zufallszeichenketten (`entropy.mjs`, keine Abhängigkeiten). Geprüft werden die hinzugefügten Zeilen bei `git commit` und, wenn `writeCheck` an ist, der neue Inhalt bei `Write`/`Edit`.
+
+- **Kandidaten:** Ketten ab `entropyMinLength` (20) Zeichen aus Base64-/Hex-/URL-sicherem Alphabet. Die Shannon-Entropie wird mit einer Schwelle je Alphabet verglichen: `entropyHexThreshold` (3,0 Bit) für Hex, `entropyBase64Threshold` (4,8 Bit) für alles andere; kürzere Ketten können die volle Entropie nicht erreichen, daher wird die Schwelle mit `log2(min(Länge, Alphabet)) / log2(Alphabet)` skaliert.
+- **Kontext entscheidet:** Als *mögliches Geheimnis* zählt ein Fund nur nach einem Namen wie `key`, `token`, `secret`, `passw`, `auth`, `credential`, `session`, `cookie`, `salt` (`TOKEN=…`, `"client_secret": "…"`, `--token …`, `<password>…`, `Authorization: Bearer …`). Alles andere ist nur ein *Hinweis*: eine Zufallskette in einer anderen Zuweisung oder eine ab `entropyHintLength` (32) Zeichen ganz ohne Kontext. Hex-Ketten zählen nur nach einem Geheimnis-Namen.
+- **Nicht gemeldet:** Git-Hashes und Prüfsummen (Hex ohne Geheimnis-Namen, Namen wie `sha`, `commit`, `hash`, `digest`, `integrity`, `etag`), Integritätswerte `sha512-…`, UUIDs, Daten-URLs und Base64-Bilder/-Schriften, Platzhalter (`example`, `changeme`, `your-…`, `xxx`, `<…>`), Bezeichner, Wörter und Pfade (überwiegend wortartige Teile), Wiederholungen, öffentliche OpenSSH-Schlüssel, Namen mit `PUBLIC_KEY`/`publishable`, das Innere von PEM-Blöcken (Zertifikate; private Schlüssel findet das feste Muster), Lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.sum`, `*.lock`, …), `*.min.js`/`*.min.css`, `*.map`, Pfade aus `entropyIgnorePaths` und Zeilen mit `waechter:erlaubt`/`waechter:allow`.
+- **Stufen:** `"aus"` (**Standard**, bestehende Installationen ändern sich nicht), `"warnen"` (jeder Fund fragt nach), `"blocken"` (ein mögliches Geheimnis zählt wie ein festes Muster: im öffentlichen Repo blockiert, sonst Rückfrage; beim Schreiben gilt `writeCheck`). Hinweise fragen immer nur nach.
+- Die Meldung nennt Datei und Zeile und maskiert den Wert (erste 4 Zeichen + Länge); der Wert selbst wird nie ausgegeben.
+- **Gemessen:** Der Test-Korpus (`test/entropy.test.mjs`) enthält 50 erfundene Geheimnisse in realistischen Zuweisungen (Base62, Base64, Base64url und Hex, 20 bis 64 Zeichen, zur Laufzeit erzeugt) und 44 Zeilen, die nicht anschlagen dürfen (Git-Hashes, Prüfsummen, Integritätswerte, Lockfile-Zeilen, UUIDs, Base64-Bilder, lange Wörter, Bezeichner, Pfade, ein öffentlicher SSH-Schlüssel, Platzhalter, Zahlen). Ergebnis: **50/50 gefunden (100 %), 0/44 Fehlalarme**; der Test verlangt mindestens 90 % und höchstens 2. Bei Zufallsketten von 20 Zeichen entgehen etwa 3 % (meist, weil sie wortartig aussehen), ab 32 Zeichen unter 1 %.
+
+## Protokoll und `waechter report`
+
+Der Wächter führt ein kleines lokales Protokoll seiner Entscheidungen, damit man sieht, ob er etwas bringt und wo er nervt.
+
+- **Was protokolliert wird:** je Warnung (`ask`) oder Block (`deny`) eine JSON-Zeile mit genau fünf Feldern: `zeit` (ISO-Zeit), `entscheidung` (`geblockt`, `gewarnt`, mit `auditAllowed` auch `erlaubt`), `regel` (feste Liste, z. B. `gesperrter-branch`, `geheimnis`, `force-push`, `unklarer-befehl`), `repo` (Ordnername des Repos, voller Pfad nur mit `auditFullPath`) und `befehl` (nur die Art: `git push`, `git commit`, `Write`, `anderes Programm`, …).
+- **Was nie protokolliert wird:** der Befehl selbst, Commit-Nachrichten, Dateinamen oder -inhalte, der Meldungstext, Geheimniswerte (auch nicht maskiert), Remote-URLs. Die Felder kommen aus einer Zulassungsliste und sind in der Länge begrenzt.
+- **Wo:** `auditDir`, sonst `$XDG_DATA_HOME/waechter/audit.jsonl`, sonst `~/.local/share/waechter/audit.jsonl` (Windows: `%USERPROFILE%\.local\share\waechter`). Ordner `0700`, Datei `0600`. Ab `auditMaxBytes` (Standard 1 MB) wird rotiert, drei Generationen (`.1`–`.3`) bleiben.
+- **Robust:** geschrieben wird erst nach der Antwort des Hooks; ein Fehler ändert oder blockiert die Entscheidung nie und wird einmal auf stderr gemeldet. Parallele Hooks hängen ganze Zeilen an (rotieren zwei Hooks im selben Moment, kann eine alte Generation durcheinandergeraten; die aktuellen Zeilen bleiben ganz). Ohne lesbare Konfiguration wird nichts protokolliert.
+- **Abschalten:** `"auditLog": false`.
+
+```
+node waechter.mjs report [--tage 7] [--repo NAME] [--format text|json|md]
+node waechter.mjs report --leeren
+```
+
+Der Bericht zeigt Summen je Entscheidung, Regel und Repo, eine kleine Textgrafik je Tag, die letzten 10 Fälle und Regeln, die besonders oft warnen (mindestens 5 Warnungen und ein Viertel aller Warnungen: Kandidaten für eine Ausnahme). Kaputte Zeilen werden übersprungen und gezählt. `--tage 0` nimmt alles. `--leeren` verschiebt das Protokoll (alle Generationen) nach `audit.jsonl….sicherung-<Zeit>`, statt es zu löschen. Über npm installiert geht auch `waechter report`.
+
 ## Installation
+
+Benötigt Node 18+ (`node` im `PATH`) und git.
+
+### Als Plugin
+
+In Claude Code:
+
+```
+/plugin marketplace add Stefan-Paun/commit-guard
+/plugin install waechter@waechter
+```
+
+Danach Claude Code neu starten (oder `/reload-plugins`) und mit `/hooks` prüfen, ob der `PreToolUse`-Hook erscheint. Der Matcher des Plugins enthält bereits `Write|Edit|MultiEdit|NotebookEdit`, für die Schreibprüfung genügt also `writeCheck` in der Konfiguration; solange er auf `aus` steht (Standard), gehen Schreibzugriffe unverändert durch. Eine Ausnahme: Lässt sich die Konfigurationsdatei nicht lesen, fragt der Wächter auch bei Schreibzugriffen nach.
+
+Die Konfiguration gehört **nicht** zum Plugin: Sie bleibt unter `~/.config/waechter/config.json`. Wer den Hook vorher von Hand eingetragen hat, entfernt diesen Eintrag aus `settings.json`, sonst wird jeder Befehl doppelt geprüft.
+
+Updates kommen erst an, wenn sich die Version in `.claude-plugin/plugin.json` ändert: `/plugin marketplace update waechter` ausführen, dann das Plugin in `/plugin` aktualisieren.
+
+### Mit `waechter init`
+
+```
+git clone https://github.com/Stefan-Paun/commit-guard.git
+node commit-guard/waechter.mjs init     # zeigt die Änderung an ~/.claude/settings.json, fragt nach, legt eine Sicherung an
+node commit-guard/waechter.mjs doctor   # prüft alles und macht einen Selbsttest
+```
+
+**`waechter init`** trägt den Hook in die `settings.json` von Claude Code ein und legt eine Start-Konfiguration `{ "publicRepoPatterns": [] }` an, falls noch keine da ist (nichts über den Standard hinaus; alle Schlüssel erklärt `config.example.json`).
+
+- Zeigt zuerst genau, was sich ändern würde (Diff), und schreibt erst nach Bestätigung oder mit `--ja`/`--yes`. `--trocken`/`--dry-run` schreibt nie.
+- Vor der Änderung liegt eine Kopie daneben (`settings.json.waechter-backup-<Zeit>`).
+- Andere Hooks, ihre Reihenfolge und unbekannte Felder bleiben, wie sie sind. Ein vorhandener Wächter-Eintrag wird erkannt (kein Doppel; es zählt nur ein Eintrag, der genau `node "…/waechter.mjs"` oder `waechter` lautet). Eine verlinkte `settings.json` bleibt ein Symlink. Kaputtes JSON führt zum Abbruch mit klarer Meldung statt zum Überschreiben.
+- `waechter init --entfernen` (`--remove`) nimmt genau den eigenen Eintrag wieder heraus.
+- Einstellungsordner: `--ziel <ordner>` (`--target`), sonst `WAECHTER_CLAUDE_DIR`, sonst `CLAUDE_CONFIG_DIR`, sonst `~/.claude`. Konfiguration: `--config <datei>`, sonst der übliche Pfad (siehe unten). Der Pfad zum Wächter darf kein `"`, `$`, `` ` `` und (außer unter Windows) kein `\` enthalten, weil Claude Code den Hook über eine Shell startet. `--matcher` setzt den Matcher (Standard `Bash`; für die Schreibprüfung `Bash|Write|Edit|MultiEdit|NotebookEdit`).
+
+**`waechter doctor`** prüft Node-Version, git, ob die `settings.json` lesbar ist und den Hook für `Bash` enthält, ob der Skriptpfad existiert, und jedes Feld der Konfiguration (falsche Typen und ungültige Regexe sind Fehler, unbekannte Felder Warnungen). Danach füttert er den Hook in einem temporären Repo mit zwei erfundenen Eingaben (ein harmloses `git status` muss durchgehen, ein Commit mit erfundenem Schlüssel in einem öffentlichen Repo muss geblockt werden). Jede Zeile ist ✓, ⚠ oder ✗, zu jedem Fehler gibt es einen Satz, wie man ihn behebt. Er sucht den Eintrag in `settings.json`, meldet beim Plugin also einen fehlenden Hook. Exit-Code 0 (alles gut) oder 1 (Probleme); `--json` für maschinenlesbare Ausgabe. doctor schreibt nichts außerhalb eines Temp-Ordners.
+
+Ohne Unterbefehl ist `waechter.mjs` der Hook und liest den Werkzeugaufruf von stdin.
+
+Entweder das Plugin oder `init`, nicht beides: Sonst wird jeder Befehl doppelt geprüft.
+
+### Von Hand
 
 Repo klonen und in `~/.claude/settings.json` einen `PreToolUse`-Hook mit Matcher `Bash` eintragen, der `node $HOME/pfad/zu/waechter/waechter.mjs` aufruft (Beispiel siehe `README.md`).
 
@@ -44,7 +115,7 @@ Große Diffs: Ist der gestagte Diff (oder das Push-Log) größer als `maxDiffMeg
 
 ## Tests
 
-`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`. Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
+`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/setup.test.mjs` (Zusammenführen der Einstellungen ohne Dateisystem), `test/cli.test.mjs` (`init`/`doctor`, Heimatordner auf einen Temp-Ordner umgebogen, nie die echte `~/.claude`), `test/entropy.test.mjs` und `test/entropy-check.test.mjs` (Entropie-Prüfung mit Korpus), `test/audit.test.mjs` (Protokoll und Bericht, immer in einem Temp-Ordner). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
 
 ## Lizenz
 

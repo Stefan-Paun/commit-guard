@@ -3,11 +3,20 @@
 ## Unreleased
 
 ### Fixed
+- Started through a symlinked path, the hook did nothing and let every command pass.
 - Windows: the write check skipped files when the path contained a short name (`RUNNER~1`), because it did not match the long path git reports. Secrets were let through silently.
 - Windows: `cd /c/dir` (Git Bash) is resolved to `C:\dir`; `writeCheckIgnorePaths` always sees forward slashes.
 - Files whose name starts with two dots (`..name`) are no longer treated as outside the repo.
 
 ### Added
+- Installable as a Claude Code plugin (`.claude-plugin/`, `hooks/hooks.json`).
+- Secret patterns: Slack (`xox[abprs]-`), Stripe live (`sk_live_`/`rk_live_`), Google API (`AIza…`), PGP private key blocks; the OpenAI pattern no longer matches `sk-` inside words/slugs (`disk-…`).
+- `sensitiveFilePatterns` (default off; `"default"` = recommended list): staged file names such as `.env`, `id_rsa`, `*.pem` are findings.
+- `allowPaths` and `.waechter-ignore` (globs, `pattern:<Name>@<glob>`): exceptions for the commit scan. Only the committed ignore file counts; changing it always asks.
+- `waechter init` (`--ziel`, `--config`, `--matcher`, `--trocken`, `--ja`, `--entfernen`): adds the hook to Claude Code's `settings.json` after showing a diff, with a backup, without touching other hooks; creates a starter config with only `publicRepoPatterns: []`. `waechter doctor` (`--json`): checks Node, git, settings, hook, script path and config fields, then self-tests the hook in a temporary repo. New modules `setup.mjs` (pure merge/validation) and `cli.mjs`.
+- Entropy check (`entropy.mjs`, `entropyCheck`: `aus` (default) | `warnen` | `blocken`): finds unknown secrets as long random strings after a secret name, with exclusions for hashes, integrity values, UUIDs, data URLs, placeholders, identifiers, public keys, PEM blocks and lockfiles; thresholds and `entropyIgnorePaths` configurable.
+- Audit log (`audit.mjs`, default on, `auditLog: false` switches it off): one JSON line per warning/block with time, decision, rule, repo folder name and kind of command only; rotation after `auditMaxBytes`, three generations, user-only file rights. `auditAllowed`, `auditFullPath`, `auditDir` are opt-in.
+- `waechter report [--tage N] [--repo NAME] [--format text|json|md]` and `waechter report --leeren` (moves the log aside).
 - Shell parser (`shell.mjs`) and git argument parser (`gitargs.mjs`) replace the `git push|commit` regex.
 - `blockForcePush` (default `false`): deny `--force`, `-f`, `--force-with-lease`, `--force-if-includes` and `+ref` in public repos.
 - Push: refspecs are split into source and destination, both are checked against `blockedBranches` (`refs/heads/` removed, `+` recognised, `HEAD`/empty push = current branch); wildcard refspecs are denied in public repos; `--tags` commits are author-checked.
