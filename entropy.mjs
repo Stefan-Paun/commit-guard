@@ -29,8 +29,9 @@ const PLACEHOLDER = /example|changeme|placeholder|dummy|your[_-]|redacted|sample
 const CROSSES = /x{3,}|X{3,}/ // case-sensitive: xXx occurs in random strings
 // OpenSSH public key line: the key type, then the base64 blob
 const PUBLIC_LINE = /\b(?:ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-nistp\d+|sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)\s+$/
-const BLOCK_BEGIN = /-----BEGIN ([A-Z0-9 ]+)-----/
-const BLOCK_END = /-----END ([A-Z0-9 ]+)-----/
+const BLOCK_MARK = /-----(BEGIN|END) [A-Z0-9 ]+-----/ // used with split(): text, BEGIN|END, text, ...
+const PEM_WORD = /^(?:[A-Za-z0-9+/]+={0,2}|=[A-Za-z0-9+/]{4})$/ // base64, or the checksum line of PGP
+const PEM_HEADER = /^\W*(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): /
 // Only this much text left of a candidate is read for its context: keeps long lines linear.
 const CONTEXT_WINDOW = 200
 const WORD = /[A-Z]?[a-z]{3,}|[A-Z]{4,}/g
@@ -145,6 +146,29 @@ export function lineCandidates(line, opts = {}) {
 
 export const mask = value => `${value.slice(0, 4)}… (${value.length} Zeichen)`
 
+/** Could this be a line inside a PEM block? Empty, a known header, or one base64 word (quoted, commented or joined with +). */
+function pemLike(text) {
+  if (PEM_HEADER.test(text)) return true
+  const words = text.replace(/\\+[nr]/g, '').split(/[\s"'`,;()]+/).filter(w => !/^[+#*>|/\\]*$/.test(w))
+  return words.length === 0 || (words.length === 1 && PEM_WORD.test(words[0]))
+}
+
+/**
+ * The line without its PEM parts, and whether a block is still open after it. A line that does not look like PEM
+ * closes an open block: code that only mentions "BEGIN CERTIFICATE" must not hide the rest of the file.
+ */
+function withoutPem(text, open) {
+  const parts = text.split(BLOCK_MARK)
+  const kept = []
+  for (let i = 0; i < parts.length; i += 2) {
+    const mark = parts[i + 1]
+    if (open && mark !== 'END' && !pemLike(parts[i])) open = false
+    if (!open) kept.push(parts[i])
+    if (mark) open = mark === 'BEGIN'
+  }
+  return { rest: kept.join(' '), open }
+}
+
 /**
  * Scans lines of new text. `lines` is an array of [lineNumber, text]. Lines with an allow mark and the inside of
  * PEM blocks (certificates, public keys; private keys are found by the fixed patterns) are skipped.
@@ -152,16 +176,12 @@ export const mask = value => `${value.slice(0, 4)}… (${value.length} Zeichen)`
  */
 export function scanLines(lines, { allowMarks = [], ...opts } = {}) {
   const findings = []
-  let block = null
+  let open = false
   for (const [nr, text] of lines) {
-    const begin = text.match(BLOCK_BEGIN)
-    if (begin) { block = begin[1]; continue }
-    if (block) {
-      if (BLOCK_END.test(text)) block = null
-      continue
-    }
+    const pem = withoutPem(text, open)
+    open = pem.open
     if (allowMarks.some(m => text.includes(m))) continue
-    for (const c of lineCandidates(text, opts)) findings.push({ strong: c.strong, line: nr, masked: mask(c.value) })
+    for (const c of lineCandidates(pem.rest, opts)) findings.push({ strong: c.strong, line: nr, masked: mask(c.value) })
   }
   return findings
 }

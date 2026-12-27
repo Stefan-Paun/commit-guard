@@ -246,6 +246,42 @@ test('PEM blocks and allow marks are skipped', () => {
   assert.equal(scanEntropyText(marked).length, 1)
 })
 
+test('a PEM block that ends on its own line, or is only mentioned, does not hide what follows', () => {
+  const rand = prng(12)
+  const v = make(rand, ALPHABETS.b62, 32)
+  const body = Array.from({ length: 3 }, () => make(rand, ALPHABETS.b64, 64))
+  const [begin, end] = ['-----BEGIN CERTIFICATE-----', '-----END CERTIFICATE-----']
+  const secret = `CLIENT_SECRET="${v}"`
+  const lines = text => scanEntropyText(text).map(f => f.line)
+  // one-line block with escaped line breaks, as in .env and JSON
+  const oneLine = `CERT="${[begin, ...body, end].join('\\n')}\\n"`
+  assert.deepEqual(lines(oneLine), [])
+  assert.deepEqual(lines(`${oneLine}\n${secret}`), [2])
+  assert.deepEqual(lines(`{${oneLine}, ${secret}}`), [1], 'on the same line')
+  assert.deepEqual(lines(`${secret} ${oneLine}`), [1], 'before it')
+  // code that only mentions the marker
+  assert.deepEqual(lines(`if (s.startsWith('${begin}')) ok()\nconst apiKey = "${v}"`), [2])
+  assert.deepEqual(lines(`if (s.includes('${begin}')) use("${v}", 'token')`), [1])
+  // a block that is cut off, and one with the end marker in the middle of a line
+  assert.deepEqual(lines(`${begin}\n${body[0]}\n${secret}`), [3])
+  assert.deepEqual(lines(`${begin}\n${body[0]}\n${body[1]}${end} ${secret}`), [3])
+  // still skipped: quoted, indented, commented and concatenated blocks, header lines, PGP checksum
+  const still = [
+    [begin, ...body, end],
+    ['  cert: |', ...[begin, ...body, end].map(l => `    ${l}`)],
+    [begin, ...body, end].map(l => `# ${l}`),
+    [`const c = '${begin}\\n' +`, ...body.map(l => `  '${l}\\n' +`), `  '${end}'`],
+    [`"${begin}",`, ...body.map(l => `"${l}",`), `"${end}"`],
+    [begin.replace('CERTIFICATE', 'PGP PUBLIC KEY BLOCK'), 'Version: GnuPG v2', '', ...body, '=aB3d', end.replace('CERTIFICATE', 'PGP PUBLIC KEY BLOCK')],
+    [`CERT="${begin}\\n${body[0]}`, body[1], `${end}"`],
+  ]
+  for (const block of still) {
+    assert.deepEqual(lines(block.join('\n')), [], block[0])
+    assert.deepEqual(lines([...block, secret].join('\n')), [block.length + 1], block[0])
+    assert.deepEqual(lines([...block, secret].join('\r\n')), [block.length + 1], 'CRLF')
+  }
+})
+
 test('diff: added lines only, line numbers from the hunk, generated files skipped', () => {
   const rand = prng(5)
   const a = make(rand, ALPHABETS.b62, 32)
