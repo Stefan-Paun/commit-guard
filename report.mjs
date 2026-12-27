@@ -129,10 +129,10 @@ export function formatMarkdown(s) {
 
 export const USAGE = `Aufruf: waechter report [--tage N] [--repo NAME] [--format text|json|md]
        waechter report --leeren
-  --tage N     nur die letzten N Tage (Standard 7, 0 = alles)
+  --tage N     (auch --days) nur die letzten N Tage (Standard 7, 0 = alles)
   --repo NAME  nur dieses Repo (Ordnername oder voller Pfad)
   --format     text (Standard), json oder md
-  --leeren     Protokoll in eine Sicherungsdatei verschieben (nichts wird gelöscht)
+  --leeren     (auch --clear) Protokoll in eine Sicherungsdatei verschieben (nichts wird gelöscht)
 `
 
 /** Parses the report arguments; returns { options } or { error }. */
@@ -148,9 +148,9 @@ export function parseArgs(argv) {
       if (i + 1 >= argv.length) return undefined
       return argv[++i]
     }
-    if (a === '--tage') {
+    if (a === '--tage' || a === '--days') {
       const v = next()
-      if (v === undefined || !/^\d+$/.test(v)) return { error: '--tage braucht eine ganze Zahl ≥ 0' }
+      if (v === undefined || !/^\d+$/.test(v)) return { error: a + ' braucht eine ganze Zahl ≥ 0' }
       o.tage = Number(v)
     } else if (a === '--repo') {
       const v = next()
@@ -160,7 +160,7 @@ export function parseArgs(argv) {
       const v = next()
       if (!['text', 'json', 'md'].includes(v)) return { error: '--format ist text, json oder md' }
       o.format = v
-    } else if (a === '--leeren' && value === undefined) o.leeren = true
+    } else if ((a === '--leeren' || a === '--clear') && value === undefined) o.leeren = true
     else if ((a === '--hilfe' || a === '--help' || a === '-h') && value === undefined) o.hilfe = true
     else return { error: `unbekanntes Argument: ${argv[i]}` }
   }

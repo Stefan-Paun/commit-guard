@@ -1,8 +1,45 @@
 # waechter
 
-A dependency-free [Claude Code](https://claude.com/claude-code) `PreToolUse` hook that checks `git commit` and `git push` commands before Claude runs them.
+[Deutsche Fassung](README.de.md)
 
-> Catches common mistakes, not a full secret scanner. Use [gitleaks](https://github.com/gitleaks/gitleaks) too.
+A dependency-free [Claude Code](https://claude.com/claude-code) hook that checks `git commit` and `git push` **before Claude runs them**: for keys, for your private data, and for the wrong branch or author address. (*Wächter* is German for guard. Only this repository is called `commit-guard`; the plugin, the command and the config are all called `waechter`.)
+
+It adds to a secret scanner and does not replace one. Use [gitleaks](https://github.com/gitleaks/gitleaks) and [GitHub push protection](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) too: both know far more key formats.
+
+| | gitleaks | GitHub push protection | waechter |
+|---|---|---|---|
+| **When it checks** | when you run it, or as a [pre-commit hook](https://github.com/gitleaks/gitleaks#pre-commit) on every commit | [on GitHub, during the push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) | [before Claude Code runs the command](https://code.claude.com/docs/en/hooks#pretooluse); not for commands you type yourself |
+| **Known key formats** | [222 rules](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml) (default config, v8.30.1) | [long provider list](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns) | [10 patterns](#what-it-checks) |
+| **Keys in commits that already exist** | yes, [scans the history](https://github.com/gitleaks/gitleaks#git) | yes, [blocks the push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) for the formats it supports | **no** |
+| **Your own email, phone number, home path in the diff** | not in the [default rules](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml); possible with [your own rules](https://github.com/gitleaks/gitleaks#configuration) | not in the [pattern list](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns); possible with [custom patterns](https://docs.github.com/en/code-security/how-tos/secure-your-secrets/customize-leak-detection/define-custom-patterns) (needs Secret Protection) | yes, [once you list them](#configure) |
+| **Author address of the commits** | [rules](https://github.com/gitleaks/gitleaks#configuration) match content and paths, not the author | not part of it; a separate [account setting](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/blocking-command-line-pushes-that-expose-your-personal-email-address) checks the latest commit | yes, every unpushed commit (repos you list as public) |
+| **`push --all`, `--mirror`, blocked branches** | does not look at the push command | not part of it; [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) can restrict branches and force pushes | yes (repos you list as public) |
+
+**A real block.** Recorded with a made-up repo and AWS's documentation example key; run it in any empty folder. The `echo` line hands the hook what Claude Code would send it; `deny` means Claude Code does not run the command:
+
+```console
+$ git clone -q https://github.com/Stefan-Paun/commit-guard.git
+$ git init -q demo && cd demo
+$ git config user.email "1+demo@users.noreply.github.com" && git config user.name "Demo"
+$ git remote add origin https://github.com/your-user/your-public-repo.git
+$ printf 'aws_key=AKIA%s\n' IOSFODNN7EXAMPLE > settings.txt && git add settings.txt
+$ echo '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"Add settings\""}}' | WAECHTER_CONFIG=../commit-guard/config.example.json node ../commit-guard/waechter.mjs
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"waechter: AWS access key in settings.txt. Public repo, commit blocked."}}
+```
+
+**Install** in Claude Code (needs Node 18+ and git), then restart it:
+
+```
+/plugin marketplace add Stefan-Paun/commit-guard
+/plugin install waechter@waechter
+```
+
+Without a config, every repo counts as private: a key in the diff makes Claude Code ask you instead of blocking. List your public repos to get blocks and the push rules: [Configure](#configure). Other ways to install: [`waechter init` or by hand](#install).
+
+**What it does not do**
+
+- **The push check does not read content.** It looks at branches, flags and author addresses. A key that is already in a commit, for example one you made by hand, goes through on push.
+- `git add … && git commit …` in one command is checked against the stage *before* the `add`, so a key added there is missed. Let Claude run the two separately.
 
 ## What it checks
 
@@ -96,11 +133,28 @@ waechter keeps a small local log of its decisions so you can see whether it help
 - **Switch off:** `"auditLog": false`.
 
 ```
-node waechter.mjs report [--tage 7] [--repo NAME] [--format text|json|md]
-node waechter.mjs report --leeren
+node waechter.mjs report [--days 7] [--repo NAME] [--format text|json|md]
+node waechter.mjs report --clear
 ```
 
-The report shows sums per decision, rule and repo, a small text chart per day, the last 10 cases and rules that warn especially often (at least 5 warnings and a quarter of all warnings: candidates for an exception). Broken lines are skipped and counted. `--tage 0` covers everything. `--leeren` moves the log (all generations) to `audit.jsonl….sicherung-<time>` instead of deleting it. Installed via npm, `waechter report` works the same.
+Run it in a clone of this repo; it reads the same log if you installed the plugin. `--days` and `--clear` are the English names of `--tage` and `--leeren`. **The report itself is in German**, like the words in the log: `geblockt` = blocked, `gewarnt` = asked, `erlaubt` = allowed, `Fälle` = cases, `geheimnis` = secret, `identitaet` = author address. Shortened example:
+
+```
+waechter-Bericht: letzte 7 Tage (alle Repos)
+Fälle: 5 (geblockt 4, gewarnt 1, erlaubt 0)
+
+Nach Regel:
+  geheimnis   3
+  all-mirror  1
+  identitaet  1
+…
+Letzte 5 Fälle:
+  2026-12-27 16:46  geblockt  identitaet  demo  git commit
+  2026-12-27 16:46  geblockt  all-mirror  demo  git push
+…
+```
+
+The report shows sums per decision, rule and repo, a small text chart per day, the last 10 cases and rules that warn especially often (at least 5 warnings and a quarter of all warnings: candidates for an exception). Broken lines are skipped and counted. `--days 0` covers everything. `--clear` moves the log (all generations) to `audit.jsonl….sicherung-<time>` instead of deleting it. Installed via npm, `waechter report` works the same.
 
 ## Install
 
@@ -145,7 +199,7 @@ Use either the plugin or `init`, not both: otherwise every command is checked tw
 
 ### Manually
 
-Clone this repo, then add to `~/.claude/settings.json`:
+Clone this repo, then add to `~/.claude/settings.json` (with the path of your clone):
 
 ```json
 {
@@ -153,7 +207,7 @@ Clone this repo, then add to `~/.claude/settings.json`:
     "PreToolUse": [
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "node $HOME/path/to/waechter/waechter.mjs" }]
+        "hooks": [{ "type": "command", "command": "node $HOME/path/to/commit-guard/waechter.mjs" }]
       }
     ]
   }
@@ -162,7 +216,23 @@ Clone this repo, then add to `~/.claude/settings.json`:
 
 ## Configure
 
-Copy `config.example.json` to `~/.config/waechter/config.json` (or point `WAECHTER_CONFIG` at it) and edit. All keys are optional (lists of regex strings, plus the boolean `blockForcePush`); without a config only the 10 built-in secret patterns run and no repo counts as public.
+The config is `~/.config/waechter/config.json` (or the file `WAECHTER_CONFIG` points at). `waechter init` creates it; with the plugin or a manual install, create the folder first:
+
+```
+mkdir -p ~/.config/waechter
+```
+
+This is enough to start; put in your own public repo:
+
+```json
+{
+  "publicRepoPatterns": ["your-user/your-public-repo"]
+}
+```
+
+Each entry is a regex that is searched in the URL of `origin` (`git remote get-url origin`), so `your-user/` covers all your repos. In these repos findings are blocked instead of asked, the push rules apply, and commits need a GitHub `noreply` author address (`requiredEmailPattern` changes that).
+
+All other keys are optional. [`config.example.json`](config.example.json) shows every one of them; take over only the keys you need, because its values are placeholders and it switches on `sensitiveFilePatterns`, which is off by default. Most keys are lists of regex strings, the others are switches (`true`/`false`), numbers or single strings; `waechter doctor` reports wrong types. Without a config only the 10 built-in secret patterns run and no repo counts as public.
 
 Large diffs: if the staged diff (or the push log) is bigger than `maxDiffMegabytes` (default 20) or git takes longer than 10 s, waechter does not pass silently but asks: "diff too large or too slow to scan, check manually". To keep big commits scannable, `skipScanPaths` (default empty, opt-in) takes git globs such as `**/package-lock.json` or `**/*.min.js` that are excluded from the commit scan. Skipped paths are not checked at all, so use it sparingly.
 
@@ -176,7 +246,7 @@ Claude Code runs Bash commands through Git Bash on Windows, so the parser reads 
     "PreToolUse": [
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "node \"%USERPROFILE%\\tools\\waechter\\waechter.mjs\"" }]
+        "hooks": [{ "type": "command", "command": "node \"%USERPROFILE%\\tools\\commit-guard\\waechter.mjs\"" }]
       }
     ]
   }

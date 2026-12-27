@@ -198,7 +198,12 @@ test('doctor finds a missing settings file and a missing hook', () => {
   const empty = temp()
   const r = run(['doctor', '--ziel', empty], temp())
   assert.equal(r.code, 1)
-  assert.match(r.out, /✗ .*settings\.json does not exist\n {4}Fix: Run "waechter init"/)
+  assert.match(r.out, /✗ .*settings\.json does not exist\n {4}Fix: Run: node ".*waechter\.mjs" init/)
+  // the command in the hint must work as it is: a clone has no `waechter` on PATH
+  const hinted = r.out.match(/Fix: Run: node "(.*?)" init/)[1]
+  assert.ok(existsSync(hinted), hinted)
+  assert.doesNotMatch(r.out, /[Rr]un:? "?waechter /)
+  assert.match(r.out, /self-test of this copy of waechter: /)
   const { ziel, cfg } = installed()
   writeFileSync(join(ziel, 'settings.json'), JSON.stringify(FOREIGN))
   assert.equal(status(doctor({ ziel, config: cfg }), 'hook'), 'fail')
