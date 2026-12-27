@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- A broken config no longer turns every command into a question. waechter now names the file and the field, still asks before every `git push`, `git commit` and file write, and leaves other commands alone (#1).
+
 ## 0.2.0
 
 ### Upgrading from 0.1.0
