@@ -258,8 +258,9 @@ const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_AUTHOR_NAME', 'GIT_AUT
 // Keys of `git -c key=value` that are passed on to waechter's own git calls (identity, URL rewriting, push target).
 // Of remote.* only these: uploadpack and others start programs.
 const SAFE_CONFIG = /^((user|author|committer|url|branch)\.|push\.default=|remote\.(pushDefault|.+\.(url|pushurl|push|mirror))(=|$))/i
-// Set in every own git call: no fsmonitor command, no hooks, no signature program, diffs cover the whole repo and not only the current folder.
-const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotepath=off', '-c', 'diff.relative=false', '-c', 'log.showSignature=false']
+// Set in every own git call: no fsmonitor command, no hooks, no signature program, no second git inside a submodule
+// (it would follow the submodule's config), diffs cover the whole repo and not only the current folder.
+const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotepath=off', '-c', 'diff.relative=false', '-c', 'diff.submodule=short', '-c', 'log.showSignature=false']
 // Environment variables that make git start other programs or add config; removed for own git calls.
 const DANGEROUS_ENV = /^(GIT_EXTERNAL_DIFF|GIT_PAGER|PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|GIT_DIFF_OPTS|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_.*|GIT_CONFIG_VALUE_.*|GIT_CONFIG_SYSTEM|GIT_CONFIG|GIT_TRACE.*|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_ATTR_SOURCE)$/
 
@@ -293,6 +294,20 @@ function gitStr(ctx, args) {
   const out = git(ctx, args)
   if (out === TOO_BIG) throw new Error(`git ${args[0]} timed out`)
   return out
+}
+
+/**
+ * Environment that switches off the hooks set up in the git config (`hook.<name>.command`, git 2.54+): core.hooksPath does not
+ * cover them, and each has only its own switch. `git diff` runs them when it reads the working tree and refreshes the index.
+ */
+function configHooksOff(ctx) {
+  const keys = (gitStr(ctx, ['config', '--name-only', '--get-regexp', '^hook\\..*\\.command$']) ?? '').split('\n').filter(Boolean)
+  const env = { GIT_CONFIG_COUNT: String(keys.length) }
+  keys.forEach((key, i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = key.replace(/command$/, 'enabled')
+    env[`GIT_CONFIG_VALUE_${i}`] = 'false'
+  })
+  return env
 }
 
 function gitEnv(assigns) {
@@ -434,7 +449,8 @@ function ignoreFileEdited(ctx, committed) {
 function checkCommit(args, repo, config, earlier = {}) {
   const opts = parseCommitArgs(args)
   if (pathsFromFile(args)) opts.all = true // scan every tracked file: a superset of what the list can name
-  const ctx = repo.ctx
+  const readsTree = opts.all || opts.paths.length > 0
+  const ctx = readsTree ? { ...repo.ctx, env: { ...repo.ctx.env, ...configHooksOff(repo.ctx) } } : repo.ctx
   // `top`: git commits the whole index, so the scan must not depend on the folder the command runs in
   // An empty glob would exclude everything; a leading slash (as in .gitignore) would match nothing.
   const skips = (config.skipScanPaths ?? []).map(skipGlob).filter(Boolean).map(g => `:(top,exclude,glob)${g}`)
@@ -445,7 +461,7 @@ function checkCommit(args, repo, config, earlier = {}) {
   if (cached === TOO_BIG) return tooBig(config)
   let unreadable = cached === undefined // a git error is not an empty diff
   let diff = cached ?? ''
-  if (opts.all || opts.paths.length) {
+  if (readsTree) {
     // -a: everything tracked; with paths: those files as they are in the working tree
     const limit = opts.all || !opts.paths.length ? tail : ['--', ...opts.paths, ...skips]
     const head = git(ctx, ['diff', 'HEAD', ...DIFF, ...limit])
@@ -468,7 +484,7 @@ function checkCommit(args, repo, config, earlier = {}) {
     const staged = git(ctx, ['diff', '--cached', ...nameArgs])
     if (staged === TOO_BIG) return tooBig(config)
     add(staged)
-    if (opts.all || opts.paths.length) {
+    if (readsTree) {
       const limit = opts.all || !opts.paths.length ? [] : ['--', ...opts.paths]
       const more = git(ctx, ['diff', 'HEAD', ...nameArgs, ...limit]) ?? git(ctx, ['diff', ...nameArgs, ...limit])
       if (more === TOO_BIG) return tooBig(config)

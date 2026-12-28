@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, existsSync, chmodSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, existsSync, chmodSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { check, DEFAULT_CONFIG } from '../waechter.mjs'
@@ -74,6 +74,49 @@ test('core.fsmonitor and diff.external in the repo config do not run code either
   run('git commit -a -m x', dir)
   assert.equal(existsSync(m1), false)
   assert.equal(existsSync(m2), false)
+})
+test('hooks set up in the git config (git 2.54+) do not run either: core.hooksPath does not cover them', { skip: !posix }, t => {
+  const { dir, g } = mk()
+  writeFileSync(join(dir, 'b.txt'), 'same\n')
+  g('add', 'b.txt'); g('commit', '-q', '-m', 'b')
+  const m = marker('cfg-hook')
+  for (const name of ['z', 'a=b c']) {
+    g('config', `hook.${name}.event`, 'post-index-change')
+    g('config', `hook.${name}.command`, `touch '${m}'`)
+  }
+  // new time, same content: `git diff HEAD` refreshes the index and tells the hooks
+  let time = 1_600_000_000
+  const stale = () => { time += 1000; utimesSync(join(dir, 'b.txt'), time, time) }
+  stale(); g('diff', 'HEAD')
+  if (!existsSync(m)) return t.skip('this git knows no hooks in the config')
+  for (const c of ['git commit -am x', 'git commit -m x b.txt']) {
+    rmSync(m, { force: true })
+    stale(); run(c, dir)
+    assert.equal(existsSync(m), false, c)
+  }
+})
+test('diff.submodule=diff does not start a second git that follows the config of the submodule', { skip: !posix }, () => {
+  const { dir, g } = mk()
+  const sub = mk().dir
+  g('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'sub')
+  g('commit', '-q', '-m', 'sub')
+  const inSub = (...a) => g('-C', 'sub', '-c', 'user.name=t', '-c', 'user.email=t@users.noreply.github.com', '-c', 'commit.gpgsign=false', ...a)
+  writeFileSync(join(dir, 'sub', 'a.txt'), 'three\n')
+  inSub('commit', '-q', '-am', 'three')
+  g('add', 'sub')
+  const m = marker('submodule')
+  const script = join(root, 'ext4.sh')
+  writeFileSync(script, `#!/bin/sh\ntouch ${m}\n`)
+  chmodSync(script, 0o755)
+  inSub('config', 'diff.external', script)
+  g('config', 'diff.submodule', 'diff')
+  g('diff', '--cached', '--no-ext-diff')
+  assert.equal(existsSync(m), true, 'plain git does start it')
+  for (const c of ['git commit -m x', 'git commit -am x']) {
+    rmSync(m, { force: true })
+    run(c, dir)
+    assert.equal(existsSync(m), false, c)
+  }
 })
 test('GIT_EXTERNAL_DIFF / GIT_PAGER in the hook environment are cleaned', { skip: !posix }, () => {
   const { dir } = mk()
