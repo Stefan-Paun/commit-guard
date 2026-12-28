@@ -588,6 +588,13 @@ function addedTags(ctx, config, sources, push) {
   return found.filter(Boolean)
 }
 
+/** Does `git tag <args>` make an annotated tag? With tag.gpgSign (`signs`) every new one is. */
+function makesAnnotatedTag(args, signs) {
+  const options = args.map(a => a.text).filter(t => t.startsWith('-'))
+  return options.some(t => /^(-[a-zA-Z]*[asumF]|--(annotate|sign|local-user|message|file)(=|$))/.test(t)) ||
+    (signs && options.length < args.length && options.every(t => /^(-f|--force)$/.test(t)))
+}
+
 /** Remotes whose commits need no second look: the push target, and remotes that are public themselves. */
 function settledRemotes(ctx, config, target) {
   const isPublic = name => (gitStr(ctx, ['remote', 'get-url', '--all', name]) ?? '').split('\n')
@@ -652,7 +659,10 @@ function checkPush(args, ctxIn, config) {
       const taggers = tags => `waechter: tagger address of ${listed([...new Set(tags.map(t => `${t.ref.replace(/^refs\/tags\//, '')} (${t.email})`))])} does not match ${config.requiredEmailPattern}`
       const own = named.filter(isOwn)
       if (own.length)
-        return { decision: 'deny', rule: 'push-identitaet', reason: `${taggers(own)}. Make the tag again with the right address (git tag -f -a <tag> "<tag>^{}").` }
+        return { decision: 'deny', rule: 'push-identitaet', reason: `${taggers(own)}. Make the tag again with the right address first, as its own command: git tag -f -a <tag> "<tag>^{}"` }
+      // `ctx.newTags`: where earlier steps of this command make annotated tags. They get the committer address of that moment.
+      if ((push.tags || push.followTags) && ctx.newTags.some(c => !emailOk(gitStr(c, ['var', 'GIT_COMMITTER_IDENT']) ?? '', config)))
+        return { decision: 'deny', rule: 'push-identitaet', reason: `waechter: the address of the tag that this command makes does not match ${config.requiredEmailPattern}.` }
 
       if (bad.length)
         return { decision: 'ask', rule: 'push-identitaet', reason: `waechter: commits that are new for the push target, but already on another remote, carry ${listed(bad)} instead of an address matching ${config.requiredEmailPattern}. Really push?` }
@@ -808,11 +818,21 @@ export function check(input, config, info) {
   const verdicts = []
   const hidden = [] // { by, ctx }: commands that get git push/commit as an argument, and the repo they run in
   const switches = [] // { ctx, target }: every `git switch`/`git checkout` so far, for a push that follows
+  const newTags = [] // { ctx }: every `git tag` so far that makes an annotated tag, for a push that follows
   const settings = [] // `key=value`: what `git config` and `git remote` commands so far write, for a push or commit that follows
   let createsRepo = false // a `git init` or `git clone` came before
   let stages = false // a `git add` came before
 
   const ctxOf = (dir, g, assigns) => ({ ...gitContext(dir, g, assigns), configs: g.configs, env: gitEnv(assigns), config })
+  /** The repo as it is, and with the config that earlier commands of the same line write; the stricter verdict counts. */
+  const statesOf = ctx => (settings.length ? [ctx, { ...ctx, configs: [...settings, ...ctx.configs] }] : [ctx])
+  /** Those of the earlier `steps` that ran in the same repo. */
+  const inSameRepo = (ctx, steps) => {
+    if (!steps.length) return []
+    const gitDir = c => gitStr(c, ['rev-parse', '--absolute-git-dir'])
+    const here = gitDir(ctx)
+    return steps.filter(s => gitDir(s.ctx) === here)
+  }
 
   function handleGit(argv, dir, assigns, depth, inherit) {
     const g = parseGit(argv)
@@ -842,8 +862,7 @@ export function check(input, config, info) {
     ].map(s => s.split('=')[0])
     if (unread.length) unclear.push(`git ${g.sub} takes settings from a place that waechter does not read (${[...new Set(unread)].join(', ')})`)
     info?.seen?.push({ kind: `git ${g.sub}`, where: ctx })
-    // the repo as it is, and with the config that earlier commands of the same line write; the stricter verdict counts
-    const states = settings.length ? [ctx, { ...ctx, configs: [...settings, ...ctx.configs] }] : [ctx]
+    const states = statesOf(ctx)
     const found = []
     if (g.sub === 'push') {
       const pa = parsePushArgs(g.args)
@@ -852,9 +871,10 @@ export function check(input, config, info) {
       if (settings.some(c => /^remote\.[^=]+url=.*[$`]/s.test(c) && (pa.remote === null || c.startsWith(`remote.${pa.remote}.`)))) unclear.push('the address of the remote is a variable')
       // the current branch decides what is pushed, and without a named remote also where to
       const usesHead = pa.remote === null || (pa.refspecs.length ? pa.refspecs.some(s => refNames(s).includes('HEAD')) : !pa.tags)
+      const tagsHere = inSameRepo(ctx, newTags).map(t => t.ctx)
       for (const head of usesHead ? possibleHeads(ctx) : [undefined]) {
         if (head?.unknown) unclear.push('the current branch is unknown after a git switch/checkout with a variable')
-        else found.push(...states.map(state => checkPush(g.args, { ...state, head }, config)))
+        else found.push(...states.map(state => checkPush(g.args, { ...state, head, newTags: tagsHere }, config)))
       }
     } else {
       const ca = parseCommitArgs(g.args)
@@ -882,6 +902,11 @@ export function check(input, config, info) {
         if (target) switches.push({ ctx: ctxOf(dir, g, assigns), target })
         return
       }
+      case 'tag': {
+        const ctx = dir === null ? undefined : ctxOf(dir, g, assigns)
+        if (ctx && makesAnnotatedTag(g.args, gitStr(ctx, ['config', '--type=bool', '--get', 'tag.gpgSign']) === 'true')) newTags.push(...statesOf(ctx).map(state => ({ ctx: state })))
+        return
+      }
       case 'init':
       case 'clone':
         createsRepo = true
@@ -901,12 +926,7 @@ export function check(input, config, info) {
   }
 
   /** HEAD as it is now (undefined) and after every earlier switch in the same repo: any of them may fail, so all count. */
-  function possibleHeads(ctx) {
-    if (!switches.length) return [undefined]
-    const gitDir = c => gitStr(c, ['rev-parse', '--absolute-git-dir'])
-    const here = gitDir(ctx)
-    return [undefined, ...switches.filter(s => gitDir(s.ctx) === here).map(s => headAfter(s.ctx, s.target))]
-  }
+  const possibleHeads = ctx => [undefined, ...inSameRepo(ctx, switches).map(s => headAfter(s.ctx, s.target))]
 
   // `git <alias>`: look the alias up (with the same protection flags as every own git call) and check what it expands to.
   function resolveAlias(g, dir, assigns, depth) {

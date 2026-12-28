@@ -26,7 +26,8 @@ function mk(remote) {
   mkdirSync(join(dir, 'sub'), { recursive: true })
   g(dir, 'init', '-q', '-b', 'main')
   g(dir, 'remote', 'add', 'origin', remote)
-  g(dir, 'config', 'user.name', 't'); g(dir, 'config', 'user.email', 't@users.noreply.github.com'); g(dir, 'config', 'commit.gpgsign', 'false')
+  g(dir, 'config', 'user.name', 't'); g(dir, 'config', 'user.email', 't@users.noreply.github.com')
+  g(dir, 'config', 'commit.gpgsign', 'false'); g(dir, 'config', 'tag.gpgsign', 'false')
   stage(dir, 'a.txt', 'hello')
   g(dir, 'commit', '-q', '-m', 'init')
   g(dir, 'branch', 'old')
@@ -263,7 +264,7 @@ test('push: commits that only another remote has are still checked for their add
 })
 
 // An annotated tag carries an address of its own, the tagger's.
-const tag = (dir, name, email, ...a) => g(dir, '-c', `user.email=${email}`, '-c', 'tag.gpgSign=false', ...a, 'tag', '-a', '-f', '-m', name, name)
+const tag = (dir, name, email, ...a) => g(dir, '-c', `user.email=${email}`, ...a, 'tag', '-a', '-f', '-m', name, name)
 test('push: a tag whose tagger address does not match is denied when the command names it', () => {
   const d = mk(PUBLIC)
   g(d, 'update-ref', 'refs/tags/light', 'HEAD')
@@ -277,7 +278,7 @@ test('push: a tag whose tagger address does not match is denied when the command
   }
   for (const cmd of ['git push origin main', 'git push', 'git push origin light', 'git push origin good', 'git push origin :v1', 'git push origin v1~0:refs/heads/x']) assert.equal(run(cmd, d), undefined, cmd)
   // re-tagging the tag instead of its commit keeps the old one inside, and it goes out too
-  g(d, '-c', 'tag.gpgSign=false', 'tag', '-a', '-m', 'v2', 'v2', 'v1')
+  g(d, 'tag', '-a', '-m', 'v2', 'v2', 'v1')
   assert.equal(decision('git push origin v2', d), 'deny')
   assert.equal(run('git push origin v1', mk(PRIVATE)), undefined)
 })
@@ -300,8 +301,8 @@ test('push: --tags and --follow-tags ask about own tags that do not match, the r
   g(d, 'commit', '-q', '-m', 'other')
   assert.equal(run('git push origin other', d), undefined, 'git adds only tags on the commits it pushes')
   tag(d, 'v1', 't@users.noreply.github.com')
-  g(d, '-c', 'user.email=private@example.test', '-c', 'tag.gpgSign=false', 'tag', '-a', '-m', 'in', 'in')
-  g(d, '-c', 'tag.gpgSign=false', 'tag', '-a', '-f', '-m', 'in', 'in', 'in')
+  tag(d, 'in', 'private@example.test')
+  g(d, 'tag', '-a', '-f', '-m', 'in', 'in', 'in')
   assert.equal(decision('git push --tags', d), 'ask', 'a tag inside a tag')
 })
 test('push: tags that somebody else made', () => {
@@ -563,6 +564,21 @@ test('push after git switch/checkout: addresses and remote of the new branch', (
   g(p, 'config', 'branch.old.remote', 'pub')
   assert.equal(run('git push --all', p), undefined)
   assert.equal(decision('git switch old && git push --all', p), 'deny')
+})
+
+test('push --tags after git tag -a in the same command: the new tag will carry the committer address', () => {
+  const d = mk(PUBLIC)
+  const other = mk(PRIVATE)
+  assert.equal(run('git tag -a v1 -m x && git push --tags', d), undefined)
+  assert.equal(decision('git config user.email bad@example.test; git tag -a v1 -m x; git push --tags', d), 'deny')
+  g(d, 'config', 'user.email', 'bad@example.test')
+  for (const cmd of ['git tag -a v1 -m x && git push --tags', 'git tag -s v1 -m x && git push --follow-tags origin main', 'git tag -m x v1; git push --tags', 'git tag -fam x v1 HEAD; git push --tags', 'git tag --annotate --message=x v1; git push --tags'])
+    assert.match(run(cmd, d)?.reason ?? '', /tag that this command makes.*does not match/, cmd)
+  for (const cmd of ['git tag v1 && git push --tags', 'git tag -l "v*" && git push --tags', 'git tag -a v1 -m x && git push origin main', 'git push --tags && git tag -a v1 -m x', `git -C '${other}' tag -a v1 -m x && git push --tags`]) assert.equal(run(cmd, d), undefined, cmd)
+  assert.equal(run('git tag -a v1 -m x && git push --tags', other), undefined)
+  g(d, 'config', 'tag.gpgSign', 'true') // then every new tag is an annotated one
+  assert.equal(decision('git tag v1 && git push --tags', d), 'deny')
+  for (const cmd of ['git tag && git push --tags', 'git tag -l v1 && git push --tags', 'git tag --no-sign v1 && git push --tags']) assert.equal(run(cmd, d), undefined, cmd)
 })
 
 test('git config and git remote add/set-url earlier in the same command count too', () => {
