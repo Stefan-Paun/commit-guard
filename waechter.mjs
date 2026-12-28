@@ -268,6 +268,10 @@ const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', 
 // Environment variables that make git start other programs or add config; removed for own git calls.
 const DANGEROUS_ENV = /^(GIT_EXTERNAL_DIFF|GIT_PAGER|PAGER|GIT_EDITOR|GIT_SEQUENCE_EDITOR|EDITOR|VISUAL|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|SSH_ASKPASS|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|GIT_DIFF_OPTS|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_.*|GIT_CONFIG_VALUE_.*|GIT_CONFIG_SYSTEM|GIT_CONFIG|GIT_TRACE.*|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_ATTR_SOURCE)$/
 
+/** `key=value` of the settings that the environment gives git: GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0, ... */
+const envSettings = () => Array.from({ length: Math.min(Number(process.env.GIT_CONFIG_COUNT) || 0, 1000) },
+  (_, i) => `${process.env[`GIT_CONFIG_KEY_${i}`]}=${process.env[`GIT_CONFIG_VALUE_${i}`]}`)
+
 /**
  * Runs git the way the checked command would (same -C, --git-dir, --work-tree, -c, env).
  * Returns the trimmed output, undefined on an ordinary git error, or TOO_BIG when the output
@@ -277,8 +281,10 @@ function git(ctx, args, timeout = 10000) {
   const pre = ['-C', ctx.dir]
   if (ctx.gitDir) pre.push('--git-dir', ctx.gitDir)
   if (ctx.workTree) pre.push('--work-tree', ctx.workTree)
-  // Only harmless -c keys from the checked command are passed on: `-c core.fsmonitor="cmd"` would run code in the hook.
-  for (const c of ctx.configs ?? []) if (SAFE_CONFIG.test(c)) pre.push('-c', c)
+  // Only harmless settings from the session's environment and the checked command are passed on: `-c core.fsmonitor="cmd"` would run code
+  // in the hook. The later one wins, as in git. safe.directory only from the environment: a command must not vouch for a repo itself.
+  const settings = [...envSettings().filter(c => SAFE_CONFIG.test(c) || /^safe\.directory=/i.test(c)), ...(ctx.configs ?? []).filter(c => SAFE_CONFIG.test(c))]
+  for (const c of settings) pre.push('-c', c)
   pre.push(...HARDEN)
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (DANGEROUS_ENV.test(k)) delete env[k]

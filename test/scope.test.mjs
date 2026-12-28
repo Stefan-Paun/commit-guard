@@ -527,6 +527,20 @@ test('commit/push with settings from a variable or another file is unclear: they
     assert.equal(run(cmd, d), undefined, cmd)
 })
 
+test('settings that the environment of the session gives git (GIT_CONFIG_COUNT) count as well', () => {
+  const d = mk(PUBLIC)
+  const withSetting = (key, value, command) => {
+    const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: key, GIT_CONFIG_VALUE_0: value }
+    Object.assign(process.env, env)
+    try { return decision(command, d) } finally { for (const k of Object.keys(env)) delete process.env[k] }
+  }
+  assert.equal(withSetting('user.email', 'bad@example.test', 'git commit -m x'), 'deny')
+  assert.equal(withSetting('user.email', 'bad@example.test', 'git -c user.email=t@users.noreply.github.com commit -m x'), undefined, '-c wins, as in git')
+  assert.equal(withSetting('remote.origin.url', PRIVATE, 'git push origin old'), 'deny', 'the check gets no weaker')
+  // a container often trusts a repo of another owner this way; without it git does not read the repo
+  process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1'
+  try { assert.equal(withSetting('safe.directory', '*', 'git push origin old'), 'deny') } finally { delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER }
+})
 test('commit with paths that ignore upper and lower case is unclear: waechter would look at other files', () => {
   const d = editedKey()
   assert.equal(decision('git commit -m x src/a.js', d), 'deny')
