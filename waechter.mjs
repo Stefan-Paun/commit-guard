@@ -557,9 +557,10 @@ function checkPush(args, ctxIn, config) {
       : push.tags ? [] : ['HEAD']).map(s => (ctx.head ? s.replace(/^(HEAD|@)(?=$|[~^])/, ctx.head.rev) : s))
     if (sources.length || push.tags) {
       const unreadable = { decision: 'ask', rule: 'push-unlesbar', reason: 'waechter: could not read the commits to push, so their author addresses are unchecked. Really push?' }
-      // addresses that do not match, in commits that none of the given remotes has
+      if (sources.some(s => s.startsWith('-'))) return unreadable // no ref, but an option for git log: --output=x writes a file
+      // addresses that do not match, in commits that none of the given remotes has; "--": a branch can be called like a folder
       const badBeyond = remotes => {
-        const idents = git(ctx, ['log', ...sources, ...(push.tags ? ['--tags'] : []), '--not', ...remotes, '--format=%ae%n%ce'])
+        const idents = git(ctx, ['log', ...sources, ...(push.tags ? ['--tags'] : []), '--not', ...remotes, '--format=%ae%n%ce', '--'])
         return typeof idents === 'string' ? [...new Set(idents.split('\n').filter(a => a && !emailOk(a, config)))] : idents
       }
       const bad = badBeyond(settledRemotes(ctx, config, repo.target).map(n => `--remotes=${n}`))

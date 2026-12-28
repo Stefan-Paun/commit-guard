@@ -55,6 +55,13 @@ test('-c remote.<name>.uploadpack from the command does not start a program when
   run(`git -c remote.x.promisor=true -c remote.x.url=${dir} -c remote.x.uploadpack=${script} push origin ${'1'.repeat(40)}:refs/heads/x`, dir)
   assert.equal(existsSync(m), false)
 })
+test('a refspec that looks like an option is none for the own git log call (--output would write a file)', { skip: !posix }, () => {
+  const { dir } = mk()
+  const m = marker('output')
+  const v = run(`git push origin -- '--output=${m}:refs/heads/x'`, dir)
+  assert.equal(existsSync(m), false)
+  assert.equal(v?.decision, 'ask')
+})
 test('core.fsmonitor and diff.external in the repo config do not run code either', { skip: !posix }, () => {
   const { dir, g } = mk()
   const m1 = marker('cfg-fsmonitor')

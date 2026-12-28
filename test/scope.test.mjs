@@ -165,6 +165,16 @@ test('push honours remote.<name>.mirror and remote.<name>.push of the target', (
   assert.match(run('git push', d, { ...cfg, blockForcePush: true })?.reason ?? '', /force push/)
 })
 
+test('push of a branch that has the name of a folder', () => {
+  const d = mk(PUBLIC)
+  stage(d, 'docs/a.md', 'x')
+  g(d, 'commit', '-q', '-m', 'docs')
+  g(d, 'branch', 'docs')
+  assert.equal(run('git push origin docs', d), undefined)
+  g(d, 'checkout', '-q', 'docs')
+  g(d, 'commit', '-q', '--allow-empty', '-m', 'x', '--author=T <private@example.test>')
+  assert.equal(decision('git push origin docs', d), 'deny')
+})
 test('push: remote.<name>.push also decides where a branch without a destination goes', () => {
   const d = mk(PUBLIC)
   g(d, 'config', 'remote.origin.push', 'refs/heads/main:refs/heads/old')
