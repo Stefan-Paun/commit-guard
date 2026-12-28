@@ -166,7 +166,8 @@ export function parseRefspec(raw) {
 }
 
 /**
- * @returns {{remote:string|null, refspecs:object[], forceKinds:string[], all:boolean, mirror:boolean, tags:boolean, delete:boolean, prune:boolean, unclear:string[]}}
+ * @returns {{remote:string|null, refspecs:object[], forceKinds:string[], all:boolean, mirror:boolean, tags:boolean, followTags?:boolean, delete:boolean, prune:boolean, unclear:string[]}}
+ * `followTags` is undefined when the command does not say: then `push.followTags` decides.
  */
 export function parsePushArgs(args) {
   const r = { remote: null, refspecs: [], forceKinds: [], all: false, mirror: false, tags: false, delete: false, prune: false, unclear: [] }
@@ -189,6 +190,7 @@ export function parsePushArgs(args) {
       else if (name === '--all' || name === '--branches') r.all = true
       else if (name === '--mirror') r.mirror = true
       else if (name === '--tags') r.tags = true
+      else if (name === '--follow-tags' || name === '--no-follow-tags') r.followTags = name === '--follow-tags'
       else if (name === '--delete') r.delete = true
       else if (name === '--prune') r.prune = true
       else if (name === '--repo') { if (val !== undefined) repo = val; else if (args[i + 1]) repo = args[++i].text }

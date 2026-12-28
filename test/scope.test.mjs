@@ -262,6 +262,58 @@ test('push: commits that only another remote has are still checked for their add
   assert.equal(decision('git push origin main', d), 'deny')
 })
 
+// An annotated tag carries an address of its own, the tagger's.
+const tag = (dir, name, email, ...a) => g(dir, '-c', `user.email=${email}`, '-c', 'tag.gpgSign=false', ...a, 'tag', '-a', '-f', '-m', name, name)
+test('push: a tag whose tagger address does not match is denied when the command names it', () => {
+  const d = mk(PUBLIC)
+  g(d, 'update-ref', 'refs/tags/light', 'HEAD')
+  tag(d, 'good', 't@users.noreply.github.com')
+  tag(d, 'v1', 'private@example.test')
+  const oid = execFileSync('git', ['-C', d, 'rev-parse', 'v1'], { encoding: 'utf8' }).trim()
+  for (const cmd of ['git push origin v1', 'git push origin tag v1', 'git push origin refs/tags/v1', 'git push origin main v1', 'git push origin v1:refs/tags/x', `git push origin ${oid}:refs/tags/x`]) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, /tagger address.*private@example\.test/, cmd)
+  }
+  for (const cmd of ['git push origin main', 'git push', 'git push origin light', 'git push origin good', 'git push origin :v1', 'git push origin v1~0:refs/heads/x']) assert.equal(run(cmd, d), undefined, cmd)
+  // re-tagging the tag instead of its commit keeps the old one inside, and it goes out too
+  g(d, '-c', 'tag.gpgSign=false', 'tag', '-a', '-m', 'v2', 'v2', 'v1')
+  assert.equal(decision('git push origin v2', d), 'deny')
+  assert.equal(run('git push origin v1', mk(PRIVATE)), undefined)
+})
+test('push: --tags and --follow-tags ask about own tags that do not match, the remote may have them already', () => {
+  const d = mk(PUBLIC)
+  const all = ['git push --tags', 'git push origin main --tags', 'git push --follow-tags', 'git push --follow-tags origin main', 'git -c push.followTags=true push', 'git config push.followTags true && git push']
+  tag(d, 'good', 't@users.noreply.github.com')
+  for (const cmd of all) assert.equal(run(cmd, d), undefined, cmd)
+  tag(d, 'v1', 'private@example.test')
+  for (const cmd of all) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'ask', cmd)
+    assert.match(v.reason, /tagger address of v1 \(private@example\.test\).*already/, cmd)
+  }
+  g(d, 'config', 'push.followTags', 'true')
+  assert.equal(decision('git push', d), 'ask')
+  assert.equal(run('git push --no-follow-tags', d), undefined)
+  assert.equal(decision('git push --follow-tags origin main~0:refs/heads/x', d), 'ask')
+  g(d, 'checkout', '-q', '--orphan', 'other')
+  g(d, 'commit', '-q', '-m', 'other')
+  assert.equal(run('git push origin other', d), undefined, 'git adds only tags on the commits it pushes')
+  tag(d, 'v1', 't@users.noreply.github.com')
+  g(d, '-c', 'user.email=private@example.test', '-c', 'tag.gpgSign=false', 'tag', '-a', '-m', 'in', 'in')
+  g(d, '-c', 'tag.gpgSign=false', 'tag', '-a', '-f', '-m', 'in', 'in', 'in')
+  assert.equal(decision('git push --tags', d), 'ask', 'a tag inside a tag')
+})
+test('push: tags that somebody else made', () => {
+  const d = mk(PUBLIC)
+  tag(d, 'theirs', 'maintainer@example.test', '-c', 'user.name=Someone Else')
+  assert.equal(decision('git push origin theirs', d), 'ask', 'for example the upstream of a fork')
+  for (const cmd of ['git push --tags', 'git push --follow-tags', 'git push']) assert.equal(run(cmd, d), undefined, cmd)
+  const own = { ...cfg, privateEmailPatterns: ['maintainer@example\\.test'] } // listed as private: then it is an own address
+  assert.equal(decision('git push origin theirs', d, own), 'deny')
+  assert.equal(decision('git push --tags', d, own), 'ask')
+})
+
 // ---- a directory that does not exist yet when the hook runs
 test('commit/push in a directory that does not exist yet is unclear, not allowed', () => {
   const d = mk(PUBLIC)

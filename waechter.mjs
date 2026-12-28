@@ -257,7 +257,7 @@ const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_AUTHOR_NAME', 'GIT_AUT
 
 // Keys of `git -c key=value` that are passed on to waechter's own git calls (identity, URL rewriting, push target).
 // Of remote.* only these: uploadpack and others start programs.
-const SAFE_CONFIG = /^((user|author|committer|url|branch)\.|push\.default=|remote\.(pushDefault|.+\.(url|pushurl|push|mirror))(=|$))/i
+const SAFE_CONFIG = /^((user|author|committer|url|branch)\.|(push\.(default|followTags)|remote\.(pushDefault|.+\.(url|pushurl|push|mirror)))(=|$))/i
 // Set in every own git call: no fsmonitor command, no hooks, no signature program, no second git inside a submodule
 // (it would follow the submodule's config), diffs cover the whole repo and not only the current folder.
 const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotepath=off', '-c', 'diff.relative=false', '-c', 'diff.submodule=short', '-c', 'log.showSignature=false']
@@ -525,10 +525,12 @@ function mapRef(rule, ref) {
 /**
  * What the git config adds to the push: `remote.<name>.mirror` acts like --mirror. When the command names no refspec,
  * `remote.<name>.push` counts, then `push.default`. A branch named without a destination goes where `remote.<name>.push`
- * sends it, or with push.default=upstream to its `branch.<name>.merge`.
+ * sends it, or with push.default=upstream to its `branch.<name>.merge`. `push.followTags` acts like --follow-tags.
  */
 function applyRemoteSettings(ctx, push, target) {
-  if (gitStr(ctx, ['config', '--type=bool', '--get', `remote.${target}.mirror`]) === 'true') push.mirror = true
+  const isOn = key => gitStr(ctx, ['config', '--type=bool', '--get', key]) === 'true'
+  if (isOn(`remote.${target}.mirror`)) push.mirror = true
+  push.followTags ??= isOn('push.followTags')
   const rules = (gitStr(ctx, ['config', '--get-all', `remote.${target}.push`]) ?? '').split('\n').filter(Boolean).map(parseRefspec)
   const empty = !push.refspecs.length && !push.tags
   if (empty && rules.length) {
@@ -552,6 +554,34 @@ function applyRemoteSettings(ctx, push, target) {
     if (rule?.force) push.forceKinds.push('+' + s.src)
     s.dst = (rule ? mapRef(rule, ref) : upstream(branch)) || s.dst
   }
+}
+
+/** { ref, name, email } if `ref` is an annotated tag whose tagger address does not match. A tag inside the tag goes out with it, so it counts too. */
+function badTagger(ctx, config, ref) {
+  for (let next = ref; next;) {
+    const [head] = (gitStr(ctx, ['cat-file', 'tag', next]) ?? '').split('\n\n') // fails for anything that is no annotated tag
+    const [, name, email] = /^tagger (.*?) ?<(.*)>/m.exec(head) ?? []
+    if (email && !emailOk(email, config)) return { ref, name, email }
+    next = /^object (\w+)\ntype tag$/m.exec(head)?.[1]
+  }
+}
+
+/** The same for the annotated tags that --tags (all) or --follow-tags (those on the pushed commits) adds; undefined if git cannot list them. */
+function addedTags(ctx, config, sources, push) {
+  const filters = push.tags ? [[]] : push.followTags ? sources.map(s => [`--merged=${s}`]) : []
+  const found = []
+  for (const filter of filters) {
+    const list = gitStr(ctx, ['for-each-ref', ...filter, '--format=%(refname)%00%(type)%00%(taggername)%00%(taggeremail)', 'refs/tags'])
+    if (list === undefined) return undefined
+    for (const line of list.split('\n')) {
+      const [ref, type, name, address] = line.split('\0')
+      if (!type) continue // a lightweight tag has no tagger
+      const email = address.slice(1, -1) // without < >
+      if (email && !emailOk(email, config)) found.push({ ref, name, email })
+      else if (type === 'tag') found.push(badTagger(ctx, config, ref))
+    }
+  }
+  return found.filter(Boolean)
 }
 
 /** Remotes whose commits need no second look: the push target, and remotes that are public themselves. */
@@ -602,15 +632,30 @@ function checkPush(args, ctxIn, config) {
       const bad = badBeyond(settledRemotes(ctx, config, repo.target).map(n => `--remotes=${n}`))
       if (bad === TOO_BIG) return tooBig(config)
       if (bad === undefined) return unreadable
-      if (bad.length) {
-        // Commits that some other remote already has may be fetched work of other people (a fork's upstream): only ask.
-        const local = badBeyond(['--remotes'])
-        if (local === TOO_BIG) return tooBig(config)
-        if (local === undefined) return unreadable
-        if (local.length)
-          return { decision: 'deny', rule: 'push-identitaet', reason: `waechter: new commits carry ${local.join(', ')} instead of an address matching ${config.requiredEmailPattern}.` }
+      // Commits that some other remote already has may be fetched work of other people (a fork's upstream): only ask.
+      const local = bad.length ? badBeyond(['--remotes']) : []
+      if (local === TOO_BIG) return tooBig(config)
+      if (local === undefined) return unreadable
+      if (local.length)
+        return { decision: 'deny', rule: 'push-identitaet', reason: `waechter: new commits carry ${local.join(', ')} instead of an address matching ${config.requiredEmailPattern}.` }
+
+      const named = sources.map(s => badTagger(ctx, config, s)).filter(Boolean)
+      const added = addedTags(ctx, config, sources, push)
+      if (added === undefined) return unreadable
+      // Somebody else's tag (fetched from a fork's upstream or a colleague) is known by its name, unless the config lists the address as private.
+      const me = named.length || added.length ? gitStr(ctx, ['var', 'GIT_COMMITTER_IDENT'])?.replace(/ ?<.*/s, '') : undefined
+      const isOwn = t => me === undefined || t.name === me || rx(config.privateEmailPatterns).some(r => r.test(t.email))
+      const taggers = tags => `waechter: tagger address of ${listed([...new Set(tags.map(t => `${t.ref.replace(/^refs\/tags\//, '')} (${t.email})`))])} does not match ${config.requiredEmailPattern}`
+      const own = named.filter(isOwn)
+      if (own.length)
+        return { decision: 'deny', rule: 'push-identitaet', reason: `${taggers(own)}. Make the tag again with the right address (git tag -f -a <tag> "<tag>^{}").` }
+
+      if (bad.length)
         return { decision: 'ask', rule: 'push-identitaet', reason: `waechter: commits that are new for the push target, but already on another remote, carry ${listed(bad)} instead of an address matching ${config.requiredEmailPattern}. Really push?` }
-      }
+      // Which tags the remote already has is not recorded anywhere here, so added ones only ask, and only about your own.
+      const maybe = [...named, ...added.filter(isOwn)]
+      if (maybe.length)
+        return { decision: 'ask', rule: 'push-identitaet', reason: `${taggers(maybe)}; the remote may have it already, or somebody else made it. Really push?` }
     }
   }
   if (repo.alwaysAsk) return { decision: 'ask', rule: 'immer-fragen', reason: 'waechter: this remote is on the always-ask list. Really push?' }
