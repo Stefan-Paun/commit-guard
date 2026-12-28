@@ -20,13 +20,14 @@ export function programName(text) {
 
 /**
  * Parse a command line.
- * @returns {{commands: Array<{name:string, argv:object[], assigns:string[], scope:number[]}>, unclear: string[]}}
+ * @returns {{commands: Array<{name:string, argv:object[], assigns:string[], scope:number[], xargs:boolean}>, unclear: string[]}}
  *  `argv[0]` is the program word. Words are `{text, dyn, tailDyn, quoted}`:
  *  `dyn` = contains an expansion ($VAR, $(...), backticks), `tailDyn` = the part after the last `/` does.
+ *  `xargs` = started by xargs, which adds words from its input that nobody can see here.
  *  Commands are listed in execution order (nested ones before the command that contains them).
  */
 export function parseShell(src, opts = {}) {
-  const ctx = { commands: [], unclear: [], home: opts.home, nextScope: 1, maxDepth: opts.maxDepth ?? MAX_SHELL_DEPTH }
+  const ctx = { commands: [], unclear: [], home: opts.home, nextScope: 1, maxDepth: opts.maxDepth ?? MAX_SHELL_DEPTH, xargs: false }
   parseList(String(src), 0, [], ctx, 0, null)
   return { commands: ctx.commands, unclear: [...new Set(ctx.unclear)] }
 }
@@ -265,6 +266,8 @@ function isAssign(word) { return ASSIGN.test(word.text) }
 /** Looks through wrappers; records the real command in ctx.commands. */
 function finalize(words, scope, ctx, depth) {
   const assigns = []
+  let xargs = ctx.xargs
+  let placeholder = null // text that xargs replaces with its input: `-I %`
   let i = 0
   const lit = k => (words[k] && !words[k].dyn ? words[k].text : null)
   const unclear = msg => { ctx.unclear.push(msg) }
@@ -340,8 +343,15 @@ function finalize(words, scope, ctx, depth) {
       continue
     }
     if (name === 'xargs') {
-      i++
-      while (i < words.length && lit(i)?.startsWith('-')) i += /^-(I|n|P|L|d|E|s)$/.test(lit(i)) ? 2 : 1
+      xargs = true
+      for (i++; i < words.length && lit(i)?.startsWith('-'); i++) {
+        const replace = /^(?:--replace(?:=|$)|-[0oprtx]*i)(.*)$/s.exec(lit(i)) // the text is optional
+        if (replace) { placeholder = replace[1] || '{}'; continue }
+        const option = /^-[0oprtx]*([adEIJLnPRsS])(.*)$/s.exec(lit(i)) // its value is the rest of the word or the next one
+        if (!option) continue
+        const value = option[2] || lit(++i)
+        if (option[1] === 'I' || option[1] === 'J') placeholder = value
+      }
       continue
     }
     break
@@ -367,12 +377,17 @@ function finalize(words, scope, ctx, depth) {
     if (found) {
       if (!script) unclear(`${name} -c without a command`)
       else if (depth + 1 > ctx.maxDepth) unclear('shells nested too deeply')
-      else parseList(script.text, 0, newScope(scope, ctx), ctx, depth + 1, null)
+      else {
+        const outer = ctx.xargs
+        ctx.xargs ||= Boolean(placeholder) && script.text.includes(placeholder)
+        parseList(script.text, 0, newScope(scope, ctx), ctx, depth + 1, null)
+        ctx.xargs = outer
+      }
     } else if (!hasFile) unclear(`${name} reads commands from stdin`)
-    else ctx.commands.push({ name, argv: words.slice(i), assigns, scope })
+    else ctx.commands.push({ name, argv: words.slice(i), assigns, scope, xargs })
     return
   }
-  ctx.commands.push({ name, argv: words.slice(i), assigns, scope })
+  ctx.commands.push({ name, argv: words.slice(i), assigns, scope, xargs })
 }
 
 /**

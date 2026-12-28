@@ -465,6 +465,20 @@ test('xargs git push/commit is unclear, because the words from its input are unk
     assert.equal(run(cmd, d), undefined, cmd)
 })
 
+test('xargs with a placeholder: a shell script that contains it is unclear, whatever the placeholder looks like', () => {
+  const d = editedKey()
+  const commit = 'git commit -m x'
+  for (const cmd of [`xargs -I % sh -c '${commit} %'`, `xargs -I% sh -c '${commit} "%"'`, `xargs -n1 -I FILE bash -c '${commit} FILE'`, `xargs -0I % sh -c '${commit} %'`, `xargs --replace=% sh -c '${commit} %'`, `xargs --replace sh -c '${commit} {}'`,
+    `xargs -i sh -c '${commit} {}'`, `xargs -i% sh -c '${commit} %'`, `xargs -J % sh -c '${commit} %'`, `sudo xargs -I % env A=1 sh -c '${commit} %'`, `xargs -I % sh -c "bash -c '${commit} %'"`, "xargs -I % sh -c 'git push origin %'"]) {
+    const v = run(`echo src/a.js | ${cmd}`, d)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, /cannot read this command safely.*xargs/i, cmd)
+  }
+  for (const cmd of ["ls | xargs -I % sh -c 'cd % && git push origin main'", "ls | xargs -I % sh -c 'git % origin main'"]) assert.equal(decision(cmd, d), 'deny', cmd)
+  for (const cmd of ["ls | xargs -I % sh -c 'echo %; git status'", "ls | xargs -I % sh -c 'echo %' && git push origin main", "ls | xargs sh -c 'git push origin main'", "ls | xargs -I % sh -c 'git push origin main'", 'git push origin main^{}:refs/heads/x'])
+    assert.equal(run(cmd, d), undefined, cmd)
+})
+
 // ---- what earlier commands of the same line change
 test('export holds for later git calls of the same shell, like VAR=x in front of them', () => {
   const d = mk(PUBLIC)

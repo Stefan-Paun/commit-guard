@@ -428,9 +428,9 @@ export const skipGlob = g => String(g ?? '').trim().replace(/^\/+/, '')
 
 const emailOk = (text, config) => new RegExp(config.requiredEmailPattern, 'i').test(text)
 
-// `src/{a,b}.js`, `v{1..3}` or the `{}` of xargs -I{}: other words take its place, but git gets asked about the text as it stands
-const BRACES = /\{(?:.*(?:,|\.\.).*)?\}/s
-const bracesUnclear = words => words.filter(t => BRACES.test(t)).map(t => `"${t}" contains braces that the shell or xargs replaces; write the names out`)
+// `src/{a,b}.js`, `v{1..3}`: other words take its place, but git gets asked about the text as it stands
+const BRACES = /\{.*(?:,|\.\.).*\}/s
+const bracesUnclear = words => words.filter(t => BRACES.test(t)).map(t => `"${t}" contains braces that the shell replaces; write the names out`)
 
 // --pathspec-from-file, also abbreviated: the paths are in a file or come from stdin
 const pathsFromFile = args => args.some(a => /^--pathspec-fr[a-z-]*(=|$)/.test(a.text))
@@ -767,19 +767,6 @@ const MAX_ALIAS_DEPTH = 5
 
 const textOf = words => words.map(w => w.text).join(' ')
 
-/**
- * parseShell, plus `xargs: true` on commands that xargs starts. The parser looks through xargs without a trace, but keeps
- * assignments in front of a command: a second pass with one before every xargs shows where they are.
- */
-function parseCommands(text) {
-  const parsed = parseShell(text, { home: homedir() })
-  if (!/xargs/i.test(text)) return parsed
-  const mark = 'WAECHTER_XARGS=1'
-  const withMarks = text.replace(/(^|[\s;&|(`"'\\])((?:[^\s;&|()`"'=]*\/)?xargs)(?=\s)/gi, `$1${mark} $2`)
-  const marked = parseShell(withMarks, { home: homedir() }).commands
-  parsed.commands.forEach((c, i) => { c.xargs = marked[i]?.assigns.some(a => a.startsWith(mark)) })
-  return parsed
-}
 // What xargs appends from its input. Taken twice, because an option at the end can swallow the first word.
 const XARGS_INPUT = { text: '$XARGS_INPUT', dyn: true }
 
@@ -810,7 +797,7 @@ export function check(input, config, info) {
   if (input.tool_name !== 'Bash') return checkWrite(input, config, info)
   const command = String(input.tool_input?.command ?? '')
   const cwd = input.cwd || process.cwd()
-  const parsed = parseCommands(command)
+  const parsed = parseShell(command, { home: homedir() })
   trackDirs(parsed.commands, cwd, { home: homedir() })
   const unclear = [...parsed.unclear]
   const verdicts = []
@@ -925,7 +912,7 @@ export function check(input, config, info) {
   /** Checks shell text that git itself starts (`!` alias, `rebase --exec`): it runs in the top-level directory of the repo. */
   function runShell(text, g, dir, assigns, depth) {
     const top = dir === null ? null : git(ctxOf(dir, g, assigns), ['rev-parse', '--show-toplevel'])
-    const p = parseCommands(text)
+    const p = parseShell(text, { home: homedir() })
     unclear.push(...p.unclear)
     trackDirs(p.commands, typeof top === 'string' && top ? top : dir, { home: homedir() })
     processCommands(p.commands, depth + 1, assigns)
