@@ -1,21 +1,21 @@
 # waechter
 
-[Deutsche Fassung](README.de.md)
+[Deutsche Fassung](README.de.md) · [![test](https://github.com/Stefan-Paun/commit-guard/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Stefan-Paun/commit-guard/actions/workflows/test.yml)
 
-A dependency-free [Claude Code](https://claude.com/claude-code) hook that checks `git commit` and `git push` **before Claude runs them**: for keys, for your private data, and for the wrong branch or author address. (*Wächter* is German for guard. Only this repository is called `commit-guard`; the plugin, the command and the config are all called `waechter`.)
+Claude Code commits and pushes for you. If a key, your private email address or the wrong branch slips in, it is in the history, and in a public repo everybody can read it. waechter looks at every `git commit` and `git push` **before Claude runs it**, and stops it or asks you first.
 
-It adds to a secret scanner and does not replace one. Use [gitleaks](https://github.com/gitleaks/gitleaks) and [GitHub push protection](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) too: both know far more key formats.
+It is a [Claude Code](https://claude.com/claude-code) hook in plain JavaScript without dependencies. (*Wächter* is German for guard. Only this repository is called `commit-guard`; the plugin, the command and the config are all called `waechter`.)
 
-| | gitleaks | GitHub push protection | waechter |
-|---|---|---|---|
-| **When it checks** | when you run it, or as a [pre-commit hook](https://github.com/gitleaks/gitleaks#pre-commit) on every commit | [on GitHub, during the push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) | [before Claude Code runs the command](https://code.claude.com/docs/en/hooks#pretooluse); not for commands you type yourself |
-| **Known key formats** | [222 rules](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml) (default config, v8.30.1) | [long provider list](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns) | [10 patterns](#what-it-checks) |
-| **Keys in commits that already exist** | yes, [scans the history](https://github.com/gitleaks/gitleaks#git) | yes, [blocks the push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) for the formats it supports | **no** |
-| **Your own email, phone number, home path in the diff** | not in the [default rules](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml); possible with [your own rules](https://github.com/gitleaks/gitleaks#configuration) | not in the [pattern list](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns); possible with [custom patterns](https://docs.github.com/en/code-security/how-tos/secure-your-secrets/customize-leak-detection/define-custom-patterns) (needs Secret Protection) | yes, [once you list them](#configure) |
-| **Author address of the commits** | [rules](https://github.com/gitleaks/gitleaks#configuration) match content and paths, not the author | not part of it; a separate [account setting](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/blocking-command-line-pushes-that-expose-your-personal-email-address) checks the latest commit | yes, every unpushed commit (repos you list as public) |
-| **`push --all`, `--mirror`, blocked branches** | does not look at the push command | not part of it; [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) can restrict branches and force pushes | yes (repos you list as public) |
+**A real block.** Claude wants to commit a file with a key to a public repo. This is the answer of the hook, and Claude Code does not run the command:
 
-**A real block.** Recorded with a made-up repo and AWS's documentation example key; run it in any empty folder. The `echo` line hands the hook what Claude Code would send it; `deny` means Claude Code does not run the command:
+```
+waechter: AWS access key in settings.txt. Public repo, commit blocked.
+```
+
+<details>
+<summary>Try it in a terminal, without Claude Code</summary>
+
+Recorded with a made-up repo and AWS's documentation example key; run it in any empty folder. The `echo` line hands the hook what Claude Code would send it, and `deny` means that Claude Code does not run the command:
 
 ```console
 $ git clone -q https://github.com/Stefan-Paun/commit-guard.git
@@ -27,6 +27,8 @@ $ echo '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"Add setting
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"waechter: AWS access key in settings.txt. Public repo, commit blocked."}}
 ```
 
+</details>
+
 **Install** in Claude Code (needs Node 18+ and git), then restart it:
 
 ```
@@ -34,13 +36,43 @@ $ echo '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"Add setting
 /plugin install waechter@waechter
 ```
 
-Without a config, every repo counts as private: a key in the diff makes Claude Code ask you instead of blocking. List your public repos to get blocks and the push rules: [Configure](#configure). Other ways to install: [`waechter init` or by hand](#install).
+Then create `~/.config/waechter/config.json` and list your public repos in it. Without that every repo counts as private: a key in the diff makes Claude Code ask you instead of blocking, and the push rules are off.
 
-**What it does not do**
+```json
+{ "publicRepoPatterns": ["your-user/your-public-repo"] }
+```
 
-- **The push check does not read content.** It looks at branches, flags and author addresses. A key that is already in a commit, for example one you made by hand, goes through on push.
-- **It looks before the command runs.** Files count as they are at that moment: in `npm run build && git add -A && git commit …` waechter does not see what the build changes. Nor does it see most other steps of the same line, for example the author addresses in `git merge x && git push`. It only follows `cd`, `export`, `git add`, `git switch`/`git checkout`, `git tag`, `git remote add`/`set-url` and the identity and push settings of `git config`. A `cd` to an existing folder counts as done, even behind a condition.
-- **Commands from Claude Code's [PowerShell tool](https://code.claude.com/docs/en/tools-reference#powershell-tool) are not checked**, only Bash commands. On Windows that tool is usually on: see [Windows](#windows).
+More settings: [Configure](#configure). Other ways to install: [`waechter init` or by hand](#install).
+
+### What it does not do
+
+waechter is there for mistakes. It is no lock against an agent or a script that wants to get past it: the parser knows the usual shell syntax, not all of it, and Claude can edit the config like any other file.
+
+- **It only sees Claude's Bash commands** (and file writes, with the [write check](#write-check-optional)). Commands you type yourself, scripts that call git (`./release.sh`, `npm run release`), code in a heredoc for another program and MCP tools pass unseen.
+- **Commands from Claude Code's [PowerShell tool](https://code.claude.com/docs/en/tools-reference#powershell-tool) are not checked** either. On Windows that tool is usually on: see [Windows](#windows).
+- **The push check does not read content.** It looks at branches, flags and addresses. A key that is already in a commit, for example one you made by hand, goes through on push.
+- **Commits made without `git commit` are not scanned**: `git merge`, `git rebase`, `git cherry-pick`, `git revert` and `git am`, also with `--continue`.
+- **Publishing without `git push` is not checked**: `gh repo create --push`, `gh repo edit --visibility public`, `gh gist create`, or the text of tags and pull requests.
+- **It looks before the command runs.** Files count as they are at that moment: in `npm run build && git add -A && git commit …` waechter does not see what the build changes. Nor does it see most other steps of the same line, for example the author addresses in `git merge x && git push`. [These it follows](docs/commands.md#steps-earlier-in-the-same-command).
+- **Repos that you have not listed as public** get no push rules, and a finding only asks.
+- **It knows 10 key formats.** Other secrets are only found by the [entropy check](#entropy-check-optional), which is off by default.
+- **An ignore list in a repo that you cloned counts**, although somebody else wrote it. Read its `.waechter-ignore` before you rely on the check.
+- **If the hook cannot start** (no `node` on the `PATH`, a wrong path) or runs into the time limit, Claude Code [carries on without it](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails). [By hand](#manually) you can change that.
+
+Found another gap? [SECURITY.md](SECURITY.md) says how to report it.
+
+### Next to gitleaks and GitHub push protection
+
+waechter adds to a secret scanner and does not replace one. Use [gitleaks](https://github.com/gitleaks/gitleaks) and [GitHub push protection](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) too: both know far more key formats.
+
+| | gitleaks | GitHub push protection | waechter |
+|---|---|---|---|
+| **When it checks** | when you run it, or as a [pre-commit hook](https://github.com/gitleaks/gitleaks#pre-commit) on every commit | [on GitHub, during the push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) | [before Claude Code runs the command](https://code.claude.com/docs/en/hooks#pretooluse); not for commands you type yourself |
+| **Known key formats** | [222 rules](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml) (default config, v8.30.1) | [long provider list](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns) | [10 patterns](#what-it-checks) |
+| **Keys in commits that already exist** | yes, [scans the history](https://github.com/gitleaks/gitleaks#git) | yes, [blocks the push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) for the formats it supports | **no** |
+| **Your own email, phone number, home path in the diff** | not in the [default rules](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml); possible with [your own rules](https://github.com/gitleaks/gitleaks#configuration) | not in the [pattern list](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns); possible with [custom patterns](https://docs.github.com/en/code-security/how-tos/secure-your-secrets/customize-leak-detection/define-custom-patterns) (needs Secret Protection) | yes, [once you list them](#configure) |
+| **Author address of the commits** | [rules](https://github.com/gitleaks/gitleaks#configuration) match content and paths, not the author | not part of it; a separate [account setting](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/blocking-command-line-pushes-that-expose-your-personal-email-address) checks the latest commit | yes, every unpushed commit (repos you list as public) |
+| **`push --all`, `--mirror`, blocked branches** | does not look at the push command | not part of it; [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) can restrict branches and force pushes | yes (repos you list as public) |
 
 ## What it checks
 
@@ -66,25 +98,27 @@ The OpenAI pattern ignores `sk-` inside words and slugs (`disk-encryption-…`).
 
 **Sensitive file names** (`sensitiveFilePatterns`, **off by default**): whole files that a content pattern misses. Staged names (with `-a` or paths: the changed files) are matched against regexes and reported as `Sensitive file: <path>` (deleted files are not). Set `"sensitiveFilePatterns": "default"` for the recommended list (`.env` and `.env.*` except `.example`/`.sample`/`.template`, `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`, `*.pem`, `*.p12`, `*.pfx`, `*.keychain`, `*.kdbx`, `.npmrc`, `.netrc`, `credentials.json`) or give your own regex list; `[]` switches it off.
 
-In a public repo it also requires the author to match `requiredEmailPattern` (default: GitHub `noreply` address).
+In a public repo the addresses of author and committer must match `requiredEmailPattern` (default: GitHub `noreply` address).
 
-**On `git push`**: in public repos it denies `--all`/`--mirror`, wildcard refspecs, the refspec `:` (every branch that exists on both sides), branches on `blockedBranches` (checked for the source **and** the destination of every refspec: `HEAD:old`, `HEAD:refs/heads/old`, `+old`, `:old`, `--delete origin old`; an empty push or `HEAD` means the current branch, and after `git switch` or `git checkout` in the same command the new one too), and unpushed commits (including `--tags`) whose author or committer email does not match `requiredEmailPattern`. If such commits are new for the target but already on another remote that is not listed as public (a private backup, or the upstream of a fork), it asks instead. An annotated tag carries an address of its own, the tagger's. If it does not match, a push that names the tag is denied; it only asks if the tag carries somebody else's name. With `--tags` or `--follow-tags` (also `push.followTags`) waechter asks about your own tags that do not match (they carry your current name or an address from `privateEmailPatterns`), because it cannot see which ones the remote already has; a tag that the same command makes first counts there with the address it will get. Remotes on `alwaysAskRepoPatterns` always ask first. If you push to a remote other than `origin` (by name, `--repo` or URL), that URL counts for `publicRepoPatterns`/`alwaysAskRepoPatterns` too. If you name none, waechter looks up the one git would use (`branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, the only remote, `origin`); separate push URLs (`pushurl`) count as well. So do the remote's settings: `remote.<name>.mirror=true` acts like `--mirror`, and `remote.<name>.push` supplies the refspecs when the command names none, and the destination when it names a branch without one. Otherwise `push.default` counts: `matching` acts like `:`, and with `upstream` the branch in `branch.<name>.merge` is checked as the destination.
+A finding is **denied** in a public repo; in any other repo Claude Code **asks** you.
 
-**Force push** (`blockForcePush`, **off by default**): when `true`, public repos deny `--force`, `-f` (also in clusters like `-uf`), `--force-with-lease`, `--force-if-includes` and `+ref` refspecs.
+**On `git push`** to a public repo:
 
-**How commands are read.** A small built-in shell parser (`shell.mjs`, no dependencies) replaces the old regex. It understands quotes and backslashes, `&&` `||` `;` `|` `&` and newlines, `( ... )`, `$( ... )`, backticks, heredocs, redirections, leading `VAR=x`, `export VAR=x`, `env`, `command`, `sudo`, `time`, `nohup`, `nice`, `timeout`, `xargs`, `cd` (also inside subshells) and `bash -c '...'` / `sh -c` / `zsh -c` (nested up to 8 levels). `gitargs.mjs` then reads global git options (`-C <path>` repeated and quoted, `-c k=v`, `--git-dir`, `--work-tree`, `GIT_DIR=...`, `GIT_INDEX_FILE=...`, `--no-pager`, `-p`, `--exec-path`) so the check inspects exactly the repository git would use.
+| What it finds | Verdict |
+|---|---|
+| `--all`, `--mirror`, a refspec with a wildcard, the refspec `:` (every branch that exists on both sides) | denied |
+| a branch on `blockedBranches`, as source or destination: `old`, `HEAD:old`, `+old`, `:old`, `--delete origin old`, or an empty push while it is checked out | denied |
+| a force push, if you set `blockForcePush` to `true` (**off by default**): `--force`, `-f`, `--force-with-lease`, `--force-if-includes`, `+ref` | denied |
+| unpushed commits, also with `--tags`, whose author or committer address does not match `requiredEmailPattern` | denied; asks if another remote that is not listed as public already has them (a private backup, or the upstream of a fork) |
+| an annotated tag whose tagger address does not match | denied if the push names the tag; asks if the tag carries somebody else's name |
+| the same with `--tags`, `--follow-tags` or `push.followTags` | asks about your own tags (your current name, or an address from `privateEmailPatterns`), because waechter cannot see which ones the remote already has |
+| commits or tags that git cannot read | asks |
 
-Anything it cannot read safely is **unclear**: an open quote, `eval`, a variable or substitution as the command name, a variable in a push argument, `{a,b}` or `{1..3}` in a push argument or commit path (write the names out), a push or commit started by `xargs`, `cd "$X"`, `cd -`, a commit or push in a folder or repo that does not exist yet (`git init && git add . && git commit`, `git worktree add ../wt && cd ../wt && git push`; run the commit or push as its own command), one that cannot be entered or read (after a `cd` that fails, the shell stays where it was), a commit or push that takes identity or target from a variable or another file (`--config-env`, `include.path`, `GIT_CONFIG_GLOBAL=...`, `HOME=...`), a shell reading from stdin, `git -c alias.*`. Unclear commands are treated strictly with an explanatory message: **deny** in a public repo, **ask** otherwise (and only when `git` or something that could hide it is involved).
+A remote on `alwaysAskRepoPatterns` always asks, public or not. If the command names no branch or no remote, waechter looks up what git would use, [settings of the remote included](docs/commands.md#where-a-push-goes).
 
-Note that "unclear -> deny" in public repos also hits commands that are not git at all: while the current directory is a public repo, something like `eval "$(ssh-agent)"` (or any `eval`, `bash` reading stdin, variable as command name) is blocked too, because waechter cannot rule out that it hides a push. Rewrite such a command as plain steps, or run it from a directory that is not a public repo.
+**Commands it cannot read** are unclear: denied in a public repo, asked about anywhere else, always with the reason. Examples are `eval`, a variable as the command or in a push argument, `xargs git push`, and a commit after `git add` of a file that the same command only creates. In a public repo this also stops commands that have nothing to do with git, such as `eval "$(ssh-agent)"`. The whole list, how aliases and other programs are treated, and what can start during the check: [How waechter reads commands](docs/commands.md).
 
-**Other programs and aliases.** Known wrappers are unpacked and checked as git (`env`, `command`, `sudo`, `time`, `nohup`, `nice`, `timeout`, `xargs`, `exec`, `caffeinate`, `arch`). With `xargs` a push or commit is also unclear, because the branches or paths it appends from its input cannot be seen. A program other than git (except text-only ones such as `echo`, `grep`, `cat`, and commands like `gh pr`, `gh issue` and `gh release`, whose arguments are text for GitHub) whose arguments contain the word `git` followed by `push` or `commit` (`find . -exec git push ... \;`, `python3 -c "os.system('git push ...')"`, `ssh host git push`) is **denied** in a public repo and **asks** elsewhere, and so are `git submodule foreach` and `git bisect run` with such a command. This also hits harmless commands that merely mention it, such as `npm test -- --grep "git commit"`, but not paths and addresses such as `src/git/push.js`. The commands of `git rebase --exec` are checked like typed ones, `git subtree push` like a push of `HEAD` (or the source it names) to its target branch. Heredoc bodies are not read. Long git options may be abbreviated (`--mir`, `--force-w`): waechter matches them by unique prefix; an ambiguous prefix is unclear. An unknown subcommand is looked up as an alias (`git config --get alias.<name>`) and the expansion is checked; if it cannot be resolved it is unclear. waechter's own git calls are hardened: of the `-c` options of the checked command, and of the settings in Claude Code's own environment (`GIT_CONFIG_COUNT`, there `safe.directory` too), only `user.*`, `author.*`, `committer.*`, `url.*`, `branch.*`, `push.default`, `push.followTags`, `remote.pushDefault` and the `url`, `pushurl`, `push` and `mirror` of a remote are passed on, `core.fsmonitor=false`, `core.hooksPath=/dev/null`, `diff.submodule=short` and `log.showSignature=false` are always set, hooks from the git config (`hook.<name>.command`, git 2.54+) are off while the working tree is read, diffs run with `--no-ext-diff --no-textconv`, and variables such as `GIT_EXTERNAL_DIFF` and `GIT_PAGER` are removed. That keeps these programs out of the hook, but it is no sandbox. Two kinds of programs from the repo's own `.git/config` can still start during the check, as they would for `git status`, `git diff` or the commit itself: clean filters (`filter.<name>.clean`/`process`, e.g. git-lfs) with `git commit -a`, `-p` or paths and after a `git add` in the same command, because waechter compares what would really be committed (only new files are read as they are on disk), and in a partial clone the transport git uses to fetch missing objects. A normal `git clone` does not bring a `.git/config` along; be careful with an unpacked archive that contains a `.git` folder.
-
-**Changes to earlier behaviour** (things that used to slip through are now found): `git -C` with quotes or several times, `git -c k=v push`, `bash -c 'git push'`, `VAR=x git push`, `$(git push)`, `git push origin HEAD:old`, `+old`, `old:other` and the destination of a refspec; `git commit -am`, `git commit <paths>` and `-c user.email=...`, `GIT_AUTHOR_EMAIL=...`, `--author=...`; the committer address is now checked on commit as well. The directory of an earlier `cd` is followed. If the commits to push cannot be read, waechter asks instead of silently passing.
-
-Findings in a public repo are **denied**; in any other repo Claude Code **asks** you. If the hook itself fails, it asks.
-
-Limitations: it parses the command string and never executes or evaluates anything. A file that `git add` names but that does not exist yet makes the command unclear (`echo x > new.txt && git add new.txt && git commit …`; run the commit as its own command). Scripts that call git are not detected, nor are aliases and functions from your shell profile; git's own aliases are (see above).
+If the check itself fails, waechter asks and names the cause.
 
 ## False positives (allow list)
 
@@ -214,6 +248,8 @@ Clone this repo, then add to `~/.claude/settings.json` (with the path of your cl
   }
 }
 ```
+
+**If the hook cannot start** (no `node` on the `PATH`, a wrong path) or runs into the time limit, Claude Code carries on without it and only shows a notice. With `"onFailure": "block"` next to `"command"` it [refuses the command instead](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails); that needs Claude Code 2.1.295 or later, according to its docs. Neither the plugin nor `init` sets it, because without `node` every Bash command would then be blocked. After moving the folder, run `waechter doctor`: it finds a wrong path.
 
 ## Configure
 

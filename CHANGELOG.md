@@ -9,7 +9,7 @@
 - Pull requests, issues and releases whose text mentions `git … push` or `git … commit` (`gh pr create --body "…"`) were denied in public repos. The arguments of `gh pr`, `gh issue`, `gh release`, `gh api`, `gh gist`, `gh label`, `gh project` and `gh search` count as text now; `gh alias`, `gh codespace` and extensions are still checked. For other programs the message says what to do if it is only text.
 - `waechter doctor` reported a missing hook and exit code 1 for everybody who uses the plugin. It sees now that the plugin is switched on, runs its self-test with the installed copy, and warns if there is an entry in `settings.json` as well.
 - `init` and `doctor` took a hook command `npx waechter` for this hook, and the README spoke of an install via npm. This project is not on npm; the package of that name belongs to somebody else. Such an entry counts as foreign now. If you have one, replace it.
-- If the check itself fails, the question names the cause.
+- The README said that waechter asks if the hook itself fails. That is only true for an error in the running script, and the question names its cause now. If the hook cannot start or runs into the time limit, Claude Code carries on without it; the README says so and names the setting `onFailure` that changes it.
 - The messages of the write check are in English like all others. `waechter init` and its help name the English options first (`--target`, `--dry-run`, `--yes`, `--remove`); the German ones stay valid.
 - Audit log: a key found in a file such as `entropy.mjs` was logged under the rule `entropie` instead of `geheimnis`.
 - With `skipScanPaths` set, a commit from a subfolder scanned only that subfolder; `diff.relative=true` in the git config had the same effect. The whole index is scanned now, and the globs count from the top of the repo.
@@ -40,6 +40,11 @@
 - Windows: `/cygdrive/c/…` is read as a drive path like `/c/…`.
 - The README said that aliases are not detected; that is only true for aliases of your shell, git's own are resolved. `config.example.json` shows the keys, it does not explain them: `DEFAULT_CONFIG` in `waechter.mjs` does.
 - The READMEs now say that commands of Claude Code's PowerShell tool (usually on under Windows) are not checked and how to turn it off; `waechter doctor` warns about it. With warnings, `doctor` ends with “No errors, 1 warning.” instead of “All good.”
+
+### Documentation
+- All known limits are in one list near the top of the README, some of them for the first time (commits made without `git commit`, publishing without `git push`, MCP tools, the ignore list of a cloned repo).
+- How commands are read moved to `docs/commands.md`, in English and German. The push rules are a table.
+- New: `SECURITY.md` says how to report a gap privately.
 
 ## 0.2.1
 

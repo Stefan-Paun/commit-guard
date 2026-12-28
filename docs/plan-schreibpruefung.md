@@ -1,5 +1,8 @@
 # Plan: Schreibprüfung (writeCheck)
 
+> Kept as history, in German: the plan for the write check in 0.2.0, not a description of the current state. The
+> [README](../README.md#write-check-optional) says what it does today.
+
 ## Ziel
 Geheimnisse schon beim Schreiben abfangen: Write/Edit/MultiEdit/NotebookEdit in Dateien öffentlicher Git-Repos werden auf dieselben Muster geprüft wie beim Commit.
 
