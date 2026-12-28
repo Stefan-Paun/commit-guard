@@ -22,6 +22,11 @@
 - Pushing a branch that has the name of a folder (`docs`) asked every time, because `git log` could not tell them apart.
 - Entropy check: names that merely contain `sha` or `hash`, such as `SHARED_SECRET`, no longer count as checksums, and a one-line certificate or code that only mentions `BEGIN CERTIFICATE` no longer hides the rest of the file.
 - Hardening: of the `remote.*` settings given with `-c` only the push settings reach waechter's own git calls; others could start a program there. A refspec that begins with `-` is no longer handed to `git log`, which would take it as an option.
+- A config saved with a byte order mark or as UTF-16 (Windows editors, PowerShell 5.1) counted as broken, so its rules were off. It is read now; `waechter init` and `doctor` read `settings.json` the same way.
+- The README promised that a commit which adds or changes `.waechter-ignore` always asks. With `git add` in the same command it did not. It asks now, also when the command names the file outside the commit message, and the README says what is still not seen.
+- `git commit -p` and `--interactive` are checked like `-a`, because they can commit changes that are not staged yet.
+- Hardening: hooks from the git config (`hook.<name>.command`, git 2.54+) and, with `diff.submodule=diff`, programs from the config of a submodule could start during the commit check. They no longer do.
+- Windows: `/cygdrive/c/…` is read as a drive path like `/c/…`.
 - The READMEs now say that commands of Claude Code's PowerShell tool (usually on under Windows) are not checked and how to turn it off; `waechter doctor` warns about it. With warnings, `doctor` ends with “No errors, 1 warning.” instead of “All good.”
 
 ## 0.2.1
