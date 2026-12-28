@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseShell } from '../shell.mjs'
-import { parseGit, parseCommitArgs, parsePushArgs, parseRefspec, refNames, gitContext, resolveFrom, nativePath } from '../gitargs.mjs'
+import { parseGit, parseAddArgs, parseCommitArgs, parsePushArgs, parseRefspec, refNames, gitContext, resolveFrom, nativePath } from '../gitargs.mjs'
 
 const git = src => {
   const c = parseShell(src).commands.find(x => x.name === 'git')
@@ -114,6 +114,47 @@ for (const [src, want] of COMMITS) {
   })
 }
 test('commit args: variable is unclear', () => assert.ok(commit('git commit -m "$MSG" $F').unclear.length))
+test('commit args: texts and files of the message', () => {
+  const said = src => [commit(src).messages, commit(src).messageFiles]
+  assert.deepEqual(said('git commit -m a --message=b --mess c -am d -me --trailer "K: v" -- -m x'), [['a', 'b', 'c', 'd', 'e', 'K: v'], []])
+  assert.deepEqual(said('git commit -F msg.txt --file=other.txt -Fthird.txt'), [[], ['msg.txt', 'other.txt', 'third.txt']])
+  for (const src of ['git commit --amend -C HEAD --author "A <a@example.test>" -S', 'git commit -m']) assert.deepEqual(said(src), [[], []], src)
+})
+
+// ---- add
+const ADDS = [
+  ['git add a.txt sub', { paths: ['a.txt', 'sub'], force: false, tracked: false }],
+  ['git add -A', { paths: [], force: false, tracked: false }],
+  ['git add --al sub', { paths: ['sub'] }],
+  ['git add -vf a.txt', { paths: ['a.txt'], force: true }],
+  ['git add -u', { paths: [], tracked: true }],
+  ['git add --update sub', { paths: ['sub'], tracked: true }],
+  ['git add -p -U 5 a.txt', { paths: ['a.txt'], tracked: true }],
+  ['git add -U5 -p', { paths: [], tracked: true }],
+  ['git add -i', { paths: [], tracked: false }],
+  ['git add --chmod=+x run.sh', { paths: ['run.sh'] }],
+  ['git add --chmod +x run.sh', { paths: ['run.sh'] }],
+  ['git add -- -odd', { paths: ['-odd'] }],
+  // the paths are unknown: the whole tree
+  ['git add "$F" a.txt', { paths: [] }],
+  ['git add $OPTIONS', { paths: [] }],
+  ['git add src/{a,b}.js', { paths: [] }],
+  ['git add --pathspec-from-file list', { paths: [] }],
+  ['git add --pathspec-fr=-', { paths: [] }],
+  // these stage nothing
+  ['git add', undefined],
+  ['git add -v', undefined],
+  ['git add -nA', undefined],
+  ['git add --dry-run .', undefined],
+  ['git add --refresh .', undefined],
+]
+for (const [src, want] of ADDS) {
+  test(`add args ${src}`, () => {
+    const r = parseAddArgs(git(src).p.args)
+    if (!want) return assert.equal(r, undefined)
+    for (const [k, v] of Object.entries(want)) assert.deepEqual(r[k], v, k)
+  })
+}
 
 // ---- refspecs
 test('parseRefspec', () => {

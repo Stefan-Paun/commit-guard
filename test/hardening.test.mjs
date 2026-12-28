@@ -71,9 +71,12 @@ test('core.fsmonitor and diff.external in the repo config do not run code either
   chmodSync(script, 0o755)
   g('config', 'core.fsmonitor', `touch ${m1}`)
   g('config', 'diff.external', script)
-  run('git commit -a -m x', dir)
-  assert.equal(existsSync(m1), false)
-  assert.equal(existsSync(m2), false)
+  writeFileSync(join(dir, 'new.txt'), 'new\n')
+  for (const c of ['git commit -a -m x', 'git add -A && git commit -m x']) {
+    run(c, dir)
+    assert.equal(existsSync(m1), false, c)
+    assert.equal(existsSync(m2), false, c)
+  }
 })
 test('hooks set up in the git config (git 2.54+) do not run either: core.hooksPath does not cover them', { skip: !posix }, t => {
   const { dir, g } = mk()
@@ -89,7 +92,7 @@ test('hooks set up in the git config (git 2.54+) do not run either: core.hooksPa
   const stale = () => { time += 1000; utimesSync(join(dir, 'b.txt'), time, time) }
   stale(); g('diff', 'HEAD')
   if (!existsSync(m)) return t.skip('this git knows no hooks in the config')
-  for (const c of ['git commit -am x', 'git commit -m x b.txt']) {
+  for (const c of ['git commit -am x', 'git commit -m x b.txt', 'git add b.txt && git commit -m x']) {
     rmSync(m, { force: true })
     stale(); run(c, dir)
     assert.equal(existsSync(m), false, c)
@@ -112,7 +115,7 @@ test('diff.submodule=diff does not start a second git that follows the config of
   g('config', 'diff.submodule', 'diff')
   g('diff', '--cached', '--no-ext-diff')
   assert.equal(existsSync(m), true, 'plain git does start it')
-  for (const c of ['git commit -m x', 'git commit -am x']) {
+  for (const c of ['git commit -m x', 'git commit -am x', 'git add -A && git commit -m x']) {
     rmSync(m, { force: true })
     run(c, dir)
     assert.equal(existsSync(m), false, c)

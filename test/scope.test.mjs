@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { check, DEFAULT_CONFIG } from '../waechter.mjs'
@@ -28,6 +28,7 @@ function mk(remote) {
   g(dir, 'remote', 'add', 'origin', remote)
   g(dir, 'config', 'user.name', 't'); g(dir, 'config', 'user.email', 't@users.noreply.github.com')
   g(dir, 'config', 'commit.gpgsign', 'false'); g(dir, 'config', 'tag.gpgsign', 'false')
+  g(dir, 'config', 'core.excludesFile', join(root, 'none')) // the ignore list of the developer must not hide files here
   stage(dir, 'a.txt', 'hello')
   g(dir, 'commit', '-q', '-m', 'init')
   g(dir, 'branch', 'old')
@@ -480,6 +481,112 @@ test('xargs with a placeholder: a shell script that contains it is unclear, what
   for (const cmd of ["ls | xargs -I % sh -c 'cd % && git push origin main'", "ls | xargs -I % sh -c 'git % origin main'"]) assert.equal(decision(cmd, d), 'deny', cmd)
   for (const cmd of ["ls | xargs -I % sh -c 'echo %; git status'", "ls | xargs -I % sh -c 'echo %' && git push origin main", "ls | xargs sh -c 'git push origin main'", "ls | xargs -I % sh -c 'git push origin main'", 'git push origin main^{}:refs/heads/x'])
     assert.equal(run(cmd, d), undefined, cmd)
+})
+
+// ---- git add in the same command has not run yet: what it is about to take counts
+test('git add before the commit: what it takes is scanned, new files included', () => {
+  const d = mk(PUBLIC)
+  const priv = mk(PRIVATE)
+  for (const r of [d, priv]) {
+    writeFileSync(join(r, 'k.txt'), `first\nkey ${fakeKey}\n`) // new and not staged
+    g(r, 'config', 'alias.all', 'add -A'); g(r, 'config', 'alias.wip', '!git add -A && git commit -m wip')
+  }
+  for (const cmd of ['git add k.txt && git commit -m x', 'git add . && git commit -m x', 'git add -A; git commit -m x; git push origin main', 'git add --all\ngit commit -m x', 'git stage k.txt && git commit -m x', 'git add *.txt && git commit -m x',
+    'git add a.txt k.txt && git commit -m x', 'git add -vf -- k.txt && git commit -m x', 'cd sub && git add ../k.txt && git commit -m x', 'cd sub && git add -A && git commit -m x', 'git -C sub add :/ && git commit -m x',
+    'git add k.txt && git commit -am x', 'git add k.txt && git commit -m x a.txt', 'git commit -m a a.txt; git add k.txt; git commit -m b', 'git all && git commit -m x', 'git wip', "bash -c 'git add k.txt && git commit -m x'",
+    // the paths are not known here, so everything that could be added counts
+    'git add "$F" && git commit -m x', 'for f in *.txt; do git add "$f"; done; git commit -m x', 'git add {a,k}.txt && git commit -m x', 'git add --pathspec-from-file=list && git commit -m x', 'git ls-files -o | xargs git add && git commit -m x']) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, /AWS access key in k\.txt\. /, cmd)
+  }
+  for (const cmd of ['git add k.txt && git commit -m x', 'git add -A && git commit -m x']) assert.equal(decision(cmd, priv), 'ask', cmd)
+  // these leave it out
+  for (const cmd of ['git commit -m x', 'git add a.txt && git commit -m x', 'git add sub && git commit -m x', 'cd sub && git add . && git commit -m x', 'git add -u && git commit -m x', 'git add -p && git commit -m x', 'git add -n . && git commit -m x',
+    'git add && git commit -m x', "git add . ':!k.txt' && git commit -m x", 'git commit -m x && git add -A', 'git add -A && git status', `git -C '${priv}' add -A && git commit -m x`]) assert.equal(run(cmd, d), undefined, cmd)
+
+  const first = join(root, String(++counter)) // before the first commit there is no HEAD to compare with
+  mkdirSync(first)
+  g(first, 'init', '-q', '-b', 'main'); g(first, 'remote', 'add', 'origin', PUBLIC); g(first, 'config', 'user.name', 't'); g(first, 'config', 'user.email', 't@users.noreply.github.com')
+  writeFileSync(join(first, 'k.txt'), fakeKey)
+  assert.equal(decision('git add -A && git commit -m init', first), 'deny')
+})
+test('git add of a changed file: the text on disk counts, and what is staged already', () => {
+  const d = editedKey()
+  for (const cmd of ['git add src/a.js && git commit -m x', 'git add -u && git commit -m x', 'git add -p && git commit -m x', 'cd src && git add . && git commit -m x']) assert.match(run(cmd, d)?.reason ?? '', /AWS access key in src\/a\.js\. /, cmd)
+  assert.equal(run('git add src/b.js && git commit -m x', d), undefined)
+  // repaired on disk, but the stage still has the key. The add may fail, so that counts too, and the message says where the key is
+  g(d, 'add', 'src/a.js')
+  writeFileSync(join(d, 'src/a.js'), 'repaired\n')
+  assert.match(run('git add src/a.js && git commit -m x', d)?.reason ?? '', /AWS access key in src\/a\.js \(staged earlier\)/)
+  g(d, 'add', 'src/a.js')
+  assert.equal(run('git add src/a.js && git commit -m x', d), undefined)
+})
+test('git add before the commit: .gitignore, allow list, skipScanPaths, file names, entropy check and limit hold for new files', () => {
+  const both = (what = '-A') => `git add ${what} && git commit -m x`
+  const d = mk(PUBLIC)
+  stage(d, '.gitignore', 'local/'); stage(d, '.waechter-ignore', 'fixtures/**')
+  g(d, 'commit', '-q', '-m', 'lists')
+  for (const dir of ['local', 'fixtures', 'dist']) { mkdirSync(join(d, dir)); writeFileSync(join(d, dir, 'k.txt'), fakeKey) }
+  assert.equal(run(both(), d, skip('dist/**')), undefined)
+  assert.match(run(both(), d)?.reason ?? '', /in dist\/k\.txt\. /)
+  assert.match(run(both('-f local/k.txt'), d)?.reason ?? '', /in local\/k\.txt\. /)
+
+  const e = mk(PUBLIC)
+  writeFileSync(join(e, '.env'), 'fine\n')
+  writeFileSync(join(e, 'conf.js'), `// config\nconst token = "${'aB3dE5fG7hJ9' + 'kL1mN3pQ5rS7tU9vW1xY3zA5'}"\n`)
+  assert.equal(run(both(), e), undefined)
+  const v = run(both(), e, { ...cfg, sensitiveFilePatterns: 'default', entropyCheck: 'blocken' })
+  assert.equal(v?.decision, 'deny')
+  assert.match(v.reason, /Sensitive file: \.env;.*high entropy\) in conf\.js:2/)
+  writeFileSync(join(e, 'wide.txt'), Buffer.from(`\ufeffkey ${fakeKey}\n`, 'utf16le'))
+  assert.match(run(both(), e)?.reason ?? '', /in wide\.txt/)
+  writeFileSync(join(e, 'big.bin'), Buffer.alloc(1_500_000, 'a'))
+  assert.match(run(both(), e, { ...cfg, maxDiffMegabytes: 1 })?.reason ?? '', /too large/)
+
+  const f = mk(PUBLIC)
+  g(f, 'init', '-q', 'other') // a repo inside: git would record only its commit
+  writeFileSync(join(f, 'other', 'k.txt'), fakeKey)
+  g(join(f, 'other'), 'add', 'k.txt'); g(join(f, 'other'), '-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'x')
+  assert.equal(run(both(), f), undefined)
+  if (process.platform === 'win32') return // no such names and links there
+  writeFileSync(join(f, 'a "b"\nü.txt'), fakeKey)
+  assert.match(run(both(), f)?.reason ?? '', /AWS access key in a "b"\\nü\.txt\. /)
+  symlinkSync('/home/someone/x', join(f, 'link'))
+  assert.match(run(both('link'), f, { ...cfg, privatePathPatterns: ['/home/someone'] })?.reason ?? '', /Private path in link\. /)
+  if (process.getuid() === 0) return
+  writeFileSync(join(f, 'locked.txt'), fakeKey, { mode: 0 })
+  assert.match(run(both('locked.txt'), f)?.reason ?? '', /could not read the diff/)
+})
+test('git add of a file that only an earlier step creates is unclear', () => {
+  const d = mk(PUBLIC)
+  for (const cmd of ['echo x > new.txt && git add new.txt && git commit -m x', 'cp a.txt b.txt; git add a.txt b.txt; git commit -m x', 'cd sub && git add new.txt && git commit -m x']) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, /(new|b)\.txt does not exist yet.*own command/, cmd)
+    assert.equal(decision(cmd, mk(PRIVATE)), 'ask', cmd)
+  }
+  rmSync(join(d, 'a.txt')) // tracked, so this is a deletion
+  for (const cmd of ['git add a.txt && git commit -m x', "git add 'docs/*.md' && git commit -m x", 'echo x > new.txt && git add new.txt']) assert.equal(run(cmd, d), undefined, cmd)
+})
+test('the commit message is checked like the content, it becomes public with the commit', () => {
+  const d = mk(PUBLIC)
+  const priv = mk(PRIVATE)
+  const c = { ...cfg, privateEmailPatterns: ['me@mailbox\\.test'], phonePatterns: ['555 \\d{4}'], privatePathPatterns: ['/home/someone'] }
+  const key = 'AKIA' + 'Q7XK2MPD4ZRT9WNB' // made up; a row of the same letter would count as a placeholder
+  for (const r of [d, priv]) writeFileSync(join(r, 'msg.txt'), 'Fix\n\nCo-Authored-By: Me <me@mailbox.test>\n')
+  for (const [cmd, what] of [['git commit -m "Ask me@mailbox.test"', 'Private email address'], ["git commit -m \"$(cat <<'EOF'\nFix\n\nCo-Authored-By: Me <me@mailbox.test>\nEOF\n)\"", 'Private email address'],
+    ['git commit -m x --trailer "Reviewed-by: Me <me@mailbox.test>"', 'Private email address'], ['git commit -F msg.txt', 'Private email address'], ['cd sub && git commit --file=../msg.txt', 'Private email address'],
+    ["git commit -am 'call 555 1234'", 'Phone number'], [`git commit -m x --message="key ${key}"`, 'AWS access key']]) {
+    const v = run(cmd, d, c)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, new RegExp(`${what} in the commit message`), cmd)
+    assert.doesNotMatch(v.reason, /mailbox|555 1234|AKIA/, 'the value is not repeated')
+    assert.equal(decision(cmd, priv, c), 'ask', cmd)
+  }
+  assert.match(run('git commit -m "see /home/someone/x"', d, c)?.reason ?? '', /Private path in the commit message/)
+  for (const cmd of ['git commit -m "Fix" -m "Co-Authored-By: Bot <noreply@example.test>"', `git commit -m "see AKIA${'IOSFODNN7'}EXAMPLE"`, 'git commit -F later.txt', 'git commit -F - < msg.txt', 'git commit --amend --no-edit']) assert.equal(run(cmd, d, c), undefined, cmd)
+  assert.equal(run('git commit -m "see /home/someone/x"', priv, c), undefined, 'like in files: only in public repos')
 })
 
 // ---- what earlier commands of the same line change

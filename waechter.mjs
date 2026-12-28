@@ -2,11 +2,11 @@
 // waechter: Claude Code PreToolUse hook that checks `git commit` and `git push`
 // for secrets, private identifiers and risky branches. No dependencies.
 import { execFileSync } from 'node:child_process'
-import { readFileSync, existsSync, lstatSync, statSync, accessSync, constants, realpathSync } from 'node:fs'
+import { readFileSync, readlinkSync, existsSync, lstatSync, statSync, accessSync, constants, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, dirname, resolve, relative, basename, isAbsolute, sep } from 'node:path'
 import { parseShell, trackDirs } from './shell.mjs'
-import { parseGit, parseCommitArgs, parsePushArgs, parseRefspec, refNames, stripHeads, gitContext, resolveFrom } from './gitargs.mjs'
+import { parseGit, parseAddArgs, parseCommitArgs, parsePushArgs, parseRefspec, refNames, stripHeads, gitContext, resolveFrom, BRACES } from './gitargs.mjs'
 import { fileURLToPath } from 'node:url'
 import { scanEntropyDiff, scanEntropyText, isGeneratedFile, entropyOptions, ENTROPY_DEFAULTS } from './entropy.mjs'
 import { makeEntry, writeEntry, NO_REPO } from './audit.mjs'
@@ -438,8 +438,6 @@ export const skipGlob = g => String(g ?? '').trim().replace(/^\/+/, '')
 
 const emailOk = (text, config) => new RegExp(config.requiredEmailPattern, 'i').test(text)
 
-// `src/{a,b}.js`, `v{1..3}`: other words take its place, but git gets asked about the text as it stands
-const BRACES = /\{.*(?:,|\.\.).*\}/s
 const bracesUnclear = words => words.filter(t => BRACES.test(t)).map(t => `"${t}" contains braces that the shell replaces; write the names out`)
 
 // --pathspec-from-file, also abbreviated: the paths are in a file or come from stdin
@@ -454,56 +452,94 @@ function ignoreFileEdited(ctx, committed) {
   try { return plain(readFileSync(file, 'utf8')) !== plain(committed) } catch { return true } // a link to nowhere, no permission: ask
 }
 
-/** `earlier`: what the rest of the command does to the ignore file before this commit: { stages, namesIgnoreFile }. */
+// --text: otherwise git prints only "Binary files differ" for a NUL byte, UTF-16 or `-diff` in .gitattributes
+const DIFF = ['--text', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U0']
+const NAMES = ['--name-only', '-z', '--diff-filter=ACMRT', '--no-ext-diff']
+
+/** New files (`names`: -z list from git) as the diff that git shows once they are staged; undefined if one cannot be read, TOO_BIG over the limit. */
+function newFilesDiff(ctx, names) {
+  if (typeof names !== 'string') return names
+  try {
+    const top = gitStr(ctx, ['rev-parse', '--show-toplevel'])
+    const files = names.split('\0').filter(n => n && !n.endsWith('/')) // "x/" is a repo of its own: git records only its commit
+      .map(name => ({ name, path: join(top, name) }))
+      .map(f => ({ ...f, info: lstatSync(f.path) }))
+    if (files.reduce((sum, f) => sum + f.info.size, 0) > megabytes(ctx.config) * 1024 * 1024) return TOO_BIG
+    return files.map(({ name, path, info }) => {
+      const lines = (info.isSymbolicLink() ? readlinkSync(path) : readFileSync(path, 'utf8')).replace(/\n$/, '').split('\n')
+      const header = /["\\\0-\x1f]/.test(name) ? JSON.stringify(`b/${name}`) : `b/${name}` // git quotes such names, too
+      return `diff --git a/x b/x\n--- /dev/null\n+++ ${header}\n@@ -0,0 +1,${lines.length} @@\n+${lines.join('\n+')}`
+    }).join('\n')
+  } catch { return undefined }
+}
+
+/**
+ * Files as they are in the working tree, for what is not staged yet: `git commit -a`, `git commit <paths>` or a `git add` before it.
+ * `paths` empty = everything; `fresh`: new files as well, with `force` also ignored ones. In the results undefined = git cannot tell.
+ */
+function readTree(ctx, { paths, fresh, force }, skips) {
+  const where = ['--', ...(paths.length ? paths : [':/'])]
+  const changed = (...a) => git(ctx, ['diff', 'HEAD', ...a]) ?? git(ctx, ['diff', ...a]) // no HEAD yet: plain diff
+  const diffs = [changed(...DIFF, ...where, ...skips)]
+  const names = [changed(...NAMES, ...where)]
+  if (fresh) {
+    const list = (...a) => git(ctx, ['ls-files', '-z', '--others', '--full-name', ...(force ? [] : ['--exclude-standard']), ...where, ...a])
+    names.push(list())
+    diffs.push(newFilesDiff(ctx, skips.length ? list(...skips) : names[1]))
+  }
+  return { diffs, names }
+}
+
+/** Text of a commit message file (-F); '' for stdin and for a file that only an earlier step of the same command writes. */
+function messageFrom(dir, file) {
+  try {
+    const path = resolveFrom(dir, file)
+    return statSync(path).isFile() ? readText(path) : ''
+  } catch { return '' }
+}
+
+/** `earlier`: what the rest of the command does before this commit: { stages, namesIgnoreFile, adds }, adds = parseAddArgs() plus ctx. */
 function checkCommit(args, repo, config, earlier = {}) {
   const opts = parseCommitArgs(args)
   if (pathsFromFile(args)) opts.all = true // scan every tracked file: a superset of what the list can name
+  const adds = earlier.adds ?? []
   const readsTree = opts.all || opts.paths.length > 0
-  const ctx = readsTree ? { ...repo.ctx, env: { ...repo.ctx.env, ...configHooksOff(repo.ctx) } } : repo.ctx
+  const hooksOff = readsTree || adds.length ? configHooksOff(repo.ctx) : {}
+  const quiet = c => ({ ...c, env: { ...c.env, ...hooksOff } })
+  const ctx = quiet(repo.ctx)
   // `top`: git commits the whole index, so the scan must not depend on the folder the command runs in
   // An empty glob would exclude everything; a leading slash (as in .gitignore) would match nothing.
   const skips = (config.skipScanPaths ?? []).map(skipGlob).filter(Boolean).map(g => `:(top,exclude,glob)${g}`)
-  const tail = skips.length ? ['--', ':/', ...skips] : []
-  // --text: otherwise git prints only "Binary files differ" for a NUL byte, UTF-16 or `-diff` in .gitattributes
-  const DIFF = ['--text', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '-U0']
-  const cached = git(ctx, ['diff', '--cached', ...DIFF, ...tail])
-  if (cached === TOO_BIG) return tooBig(config)
-  let unreadable = cached === undefined // a git error is not an empty diff
-  let diff = cached ?? ''
-  if (readsTree) {
-    // -a: everything tracked; with paths: those files as they are in the working tree
-    const limit = opts.all || !opts.paths.length ? tail : ['--', ...opts.paths, ...skips]
-    const head = git(ctx, ['diff', 'HEAD', ...DIFF, ...limit])
-    const more = head ?? git(ctx, ['diff', ...DIFF, ...limit]) // no HEAD yet: plain diff
-    if (more === TOO_BIG) return tooBig(config)
-    if (more === undefined) unreadable = true
-    else diff += '\n' + more
+  const staged = {
+    diffs: [git(ctx, ['diff', '--cached', ...DIFF, ...(skips.length ? ['--', ':/', ...skips] : [])])],
+    names: [git(ctx, ['diff', '--cached', ...NAMES])],
   }
-  diff = readUtf16(diff)
+  // -a: everything tracked; with paths: those files as they are in the working tree
+  const own = readsTree ? [readTree(ctx, { paths: opts.all ? [] : opts.paths }, skips)] : []
+  // `git add` has not run yet. It may fail, so what is staged now counts as well.
+  const added = adds.map(a => readTree(quiet(a.ctx), { ...a, fresh: !a.tracked }, skips))
+  const reads = [staged, ...own, ...added]
+  if (reads.some(r => [...r.diffs, ...r.names].includes(TOO_BIG))) return tooBig(config)
+  const unreadable = reads.some(r => r.diffs.includes(undefined)) // a git error is not an empty diff
+  const textOfDiffs = list => readUtf16(list.flatMap(r => r.diffs).filter(Boolean).join('\n'))
+  const diff = textOfDiffs(reads)
   // Allow list comes from the committed version of the ignore file (an edit can only take effect after it was reviewed).
   const shown = git(ctx, ['show', `HEAD:${IGNORE_FILE}`])
   const ignoreText = typeof shown === 'string' ? shown : ''
   const allow = allowList(config, ignoreText)
   const findings = scanDiff(diff, config, repo.isPublic, allow)
-  let ignoreNote = ''
-  {
-    const nameArgs = ['--name-only', '-z', '--diff-filter=ACMRT', '--no-ext-diff']
-    const names = new Set()
-    const add = out => { if (typeof out === 'string') out.split('\0').filter(Boolean).forEach(n => names.add(n)) }
-    const staged = git(ctx, ['diff', '--cached', ...nameArgs])
-    if (staged === TOO_BIG) return tooBig(config)
-    add(staged)
-    if (readsTree) {
-      const limit = opts.all || !opts.paths.length ? [] : ['--', ...opts.paths]
-      const more = git(ctx, ['diff', 'HEAD', ...nameArgs, ...limit]) ?? git(ctx, ['diff', ...nameArgs, ...limit])
-      if (more === TOO_BIG) return tooBig(config)
-      add(more)
-    }
-    findings.push(...sensitiveFiles([...names], config, allow))
-    if (names.has(IGNORE_FILE)) ignoreNote = `${IGNORE_FILE}: ignore list changed`
-    // earlier steps of the same command have not run yet, so the stage does not show what they do
-    else if (earlier.namesIgnoreFile || (earlier.stages && ignoreFileEdited(ctx, ignoreText))) ignoreNote = `${IGNORE_FILE}: ignore list may change in this command`
+  if (adds.length) { // the file on disk may be repaired already: say that the stage still has the old text
+    const onDisk = scanDiff(textOfDiffs([...own, ...added]), config, repo.isPublic, allow)
+    findings.forEach((f, i) => { if (!onDisk.includes(f)) findings[i] = `${f} (staged earlier)` })
   }
+  const message = [...opts.messages, ...opts.messageFiles.map(f => messageFrom(ctx.dir, f))].join('\n')
+  findings.push(...new Set(scanText(message, buildPatterns(config, repo.isPublic)).map(f => `${f.kind} in the commit message`)))
+  const namesOf = list => new Set(list.flatMap(r => r.names).filter(Boolean).flatMap(n => n.split('\0')).filter(Boolean))
+  findings.push(...sensitiveFiles([...namesOf(reads)], config, allow))
+  let ignoreNote = ''
+  if (namesOf([staged, ...own]).has(IGNORE_FILE)) ignoreNote = `${IGNORE_FILE}: ignore list changed`
+  // earlier steps of the same command have not run yet, so the stage does not show what they do
+  else if (earlier.namesIgnoreFile || (earlier.stages && ignoreFileEdited(ctx, ignoreText))) ignoreNote = `${IGNORE_FILE}: ignore list may change in this command`
   if (repo.isPublic) {
     for (const [what, name] of [['author', 'GIT_AUTHOR_IDENT'], ['committer', 'GIT_COMMITTER_IDENT']]) {
       const ident = gitStr(ctx, ['var', name]) ?? ''
@@ -713,6 +749,12 @@ function blindSpot(ctx, sub, createsRepo) {
   if (ctx.gitDir || repoAbove(ctx.dir)) return `git cannot read the repository in ${ctx.dir} (damaged, or owned by somebody else: see safe.directory), so git ${sub} there cannot be checked`
 }
 
+/** A path that `git add` names, but that is neither there nor tracked (then it would be a deletion): an earlier step is about to create it. */
+function isMissing(ctx, path) {
+  if (/[*?[\\]|^:/.test(path) || lstatSync(resolveFrom(ctx.dir, path), { throwIfNoEntry: false })) return false // a pattern may match nothing
+  return !gitStr(ctx, ['ls-files', '--', path])
+}
+
 const SEVERITY = { deny: 2, ask: 1 }
 
 // New content of a write/edit tool call: Write.content, Edit.new_string,
@@ -837,8 +879,9 @@ export function check(input, config, info) {
   const switches = [] // { ctx, target }: every `git switch`/`git checkout` so far, for a push that follows
   const newTags = [] // { ctx }: every `git tag` so far that makes an annotated tag, for a push that follows
   const settings = [] // `key=value`: what `git config` and `git remote` commands so far write, for a push or commit that follows
+  const adds = [] // parseAddArgs() and { ctx } of every `git add` so far, for a commit that follows
   let createsRepo = false // a `git init` or `git clone` came before
-  let stages = false // a `git add` came before
+  let stages = false // a `git add` or `git update-index` came before
 
   const ctxOf = (dir, g, assigns) => ({ ...gitContext(dir, g, assigns), configs: g.configs, env: gitEnv(assigns), config })
   /** The repo as it is, and with the config that earlier commands of the same line write; the stricter verdict counts. */
@@ -899,7 +942,9 @@ export function check(input, config, info) {
       const ca = parseCommitArgs(g.args)
       unclear.push(...ca.unclear, ...bracesUnclear(ca.paths))
       const mentions = text => text.split(IGNORE_FILE).length
-      const earlier = { stages, namesIgnoreFile: mentions(command) > mentions(textOf(g.args)) } // a commit message may name the file
+      const earlier = { stages, namesIgnoreFile: mentions(command) > mentions(textOf(g.args)), adds: inSameRepo(ctx, adds) } // a commit message may name the file
+      const missing = earlier.adds.flatMap(a => a.paths.filter(p => isMissing(a.ctx, p)))
+      if (missing.length) unclear.push(`${listed(missing)} does not exist yet, so what git add would stage cannot be checked; run git commit as its own command afterwards`)
       for (const state of states) { const repo = repoInfo(state, config); found.push(repo && checkCommit(g.args, repo, config, earlier)) }
     }
     for (const v of found) if (v) verdicts.push({ ...v, kind: `git ${g.sub}`, where: ctx })
@@ -931,7 +976,12 @@ export function check(input, config, info) {
         createsRepo = true
         return
       case 'add':
-      case 'stage':
+      case 'stage': {
+        stages = true
+        const add = parseAddArgs(g.args)
+        if (add) adds.push({ ...add, ...(dir === null || g.icase ? { paths: [] } : {}), ctx: ctxOf(dir ?? cwd, g, assigns) }) // unknown: everything counts
+        return
+      }
       case 'update-index':
         stages = true
         return

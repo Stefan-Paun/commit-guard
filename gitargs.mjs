@@ -120,11 +120,17 @@ const COMMIT_SHORT_WITH_ARG = new Set(['m', 'F', 'C', 'c', 't'])
 const COMMIT_LONG_WITH_ARG = new Set(['--message', '--file', '--reuse-message', '--reedit-message', '--fixup', '--squash', '--template', '--author', '--date', '--cleanup', '--pathspec-from-file', '--trailer', '--gpg-sign'])
 
 /**
- * @returns {{all:boolean, paths:string[], author?:string, unclear:string[]}} `paths` = pathspecs (commit only these),
- * `all` = every tracked file counts: -a, and -p/--interactive, which can take any of their changes
+ * @returns {{all:boolean, paths:string[], author?:string, messages:string[], messageFiles:string[], unclear:string[]}} `paths` = pathspecs
+ * (commit only these), `all` = every tracked file counts: -a, and -p/--interactive, which can take any of their changes;
+ * `messages` = text of -m and --trailer, `messageFiles` = files of -F
  */
 export function parseCommitArgs(args) {
-  const r = { all: false, paths: [], unclear: [] }
+  const r = { all: false, paths: [], messages: [], messageFiles: [], unclear: [] }
+  const take = (option, value) => {
+    if (value === undefined) return
+    if (option === 'm' || option === '--message' || option === '--trailer') r.messages.push(value)
+    else if (option === 'F' || option === '--file') r.messageFiles.push(value)
+  }
   let afterDD = false
   const dyn = w => r.unclear.push(`commit argument "${w.text}" contains a variable`)
   for (let i = 0; i < args.length; i++) {
@@ -137,7 +143,7 @@ export function parseCommitArgs(args) {
       const name = resolveLong(eq > 0 ? t.slice(0, eq) : t, COMMIT_LONG, r.unclear)
       if (name === '--all' || name === '--patch' || name === '--interactive') r.all = true
       if (name === '--author') { const v = eq > 0 ? t.slice(eq + 1) : args[++i]?.text; if (v !== undefined) r.author = v; continue }
-      if (COMMIT_LONG_WITH_ARG.has(name)) { if (eq < 0 && name !== '--gpg-sign') i++; continue }
+      if (COMMIT_LONG_WITH_ARG.has(name)) { take(name, eq > 0 ? t.slice(eq + 1) : name === '--gpg-sign' ? undefined : args[++i]?.text); continue }
       if (w.dyn) dyn(w)
       continue
     }
@@ -145,11 +151,55 @@ export function parseCommitArgs(args) {
     for (let k = 1; k < t.length; k++) {
       const ch = t[k]
       if (ch === 'a' || ch === 'p') r.all = true
-      if (COMMIT_SHORT_WITH_ARG.has(ch)) { takesValue = true; if (k === t.length - 1) i++; break }
+      if (COMMIT_SHORT_WITH_ARG.has(ch)) { takesValue = true; take(ch, t.slice(k + 1) || args[++i]?.text); break }
     }
     if (w.dyn && !takesValue) dyn(w)
   }
   return r
+}
+
+const ADD_LONG = [
+  '--all', '--no-all', '--ignore-removal', '--no-ignore-removal', '--update', '--patch', '--interactive', '--edit', '--force', '--dry-run', '--refresh',
+  '--renormalize', '--intent-to-add', '--ignore-errors', '--ignore-missing', '--sparse', '--chmod', '--pathspec-from-file', '--pathspec-file-nul',
+  '--auto-advance', '--no-auto-advance', '--unified', '--inter-hunk-context', '--verbose', '--help',
+]
+const ADD_LONG_WITH_ARG = new Set(['--chmod', '--pathspec-from-file', '--unified', '--inter-hunk-context'])
+const ADD_SHORT = { A: '--all', u: '--update', p: '--patch', i: '--interactive', e: '--edit', f: '--force', n: '--dry-run', U: '--unified' }
+
+// `src/{a,b}.js`, `v{1..3}`: the shell puts other words in its place, git gets asked about the text as it stands
+export const BRACES = /\{.*(?:,|\.\.).*\}/s
+
+/**
+ * What `git add` takes from the working tree; undefined when it stages nothing (--dry-run, --refresh, no paths).
+ * @returns {{paths:string[], force:boolean, tracked:boolean}|undefined} `paths` = pathspecs, empty = the whole tree: asked for (-A, -u, -p),
+ * or because nobody can tell the paths here (a variable, braces, a list in a file); `force`: ignored files too; `tracked`: no new files
+ */
+export function parseAddArgs(args) {
+  const paths = []
+  const given = new Set() // long names of the options
+  let unknown = false
+  let afterDD = false
+  for (let i = 0; i < args.length; i++) {
+    const { text: t, dyn } = args[i]
+    if (afterDD || !t.startsWith('-') || t === '-') { paths.push(t); unknown ||= dyn || BRACES.test(t); continue }
+    if (t === '--') { afterDD = true; continue }
+    if (t.startsWith('--')) {
+      const name = resolveLong(t.replace(/=.*/s, ''), ADD_LONG, [])
+      given.add(name)
+      if (ADD_LONG_WITH_ARG.has(name) && !t.includes('=')) i++
+      continue
+    }
+    for (let k = 1; k < t.length; k++) {
+      given.add(ADD_SHORT[t[k]])
+      if (t[k] === 'U') { if (k === t.length - 1) i++; break }
+    }
+  }
+  const has = (...names) => names.some(n => given.has(n))
+  if (has('--dry-run', '--refresh', '--help')) return undefined
+  const tracked = has('--update', '--patch', '--edit', '--renormalize')
+  const whole = unknown || has('--pathspec-from-file')
+  if (!paths.length && !whole && !tracked && !has('--all', '--no-ignore-removal', '--interactive')) return undefined
+  return { paths: whole ? [] : paths, force: has('--force'), tracked }
 }
 
 const PUSH_LONG_WITH_ARG = new Set(['--receive-pack', '--exec', '--push-option'])
