@@ -44,7 +44,7 @@ Without a config, every repo counts as private: a key in the diff makes Claude C
 
 ## What it checks
 
-**On `git commit`** it scans the added lines of the staged diff (or `HEAD` diff with `-a`):
+**On `git commit`** it scans the added lines of the staged diff (or `HEAD` diff with `-a` or `-p`):
 
 | # | Pattern | Source |
 |---|---------|--------|

@@ -118,7 +118,10 @@ export function resolveLong(name, list, unclear) {
 const COMMIT_SHORT_WITH_ARG = new Set(['m', 'F', 'C', 'c', 't'])
 const COMMIT_LONG_WITH_ARG = new Set(['--message', '--file', '--reuse-message', '--reedit-message', '--fixup', '--squash', '--template', '--author', '--date', '--cleanup', '--pathspec-from-file', '--trailer', '--gpg-sign'])
 
-/** @returns {{all:boolean, paths:string[], author?:string, unclear:string[]}} `all` = -a/--all, `paths` = pathspecs (commit only these) */
+/**
+ * @returns {{all:boolean, paths:string[], author?:string, unclear:string[]}} `paths` = pathspecs (commit only these),
+ * `all` = every tracked file counts: -a, and -p/--interactive, which can take any of their changes
+ */
 export function parseCommitArgs(args) {
   const r = { all: false, paths: [], unclear: [] }
   let afterDD = false
@@ -131,7 +134,7 @@ export function parseCommitArgs(args) {
     if (t.startsWith('--')) {
       const eq = t.indexOf('=')
       const name = resolveLong(eq > 0 ? t.slice(0, eq) : t, COMMIT_LONG, r.unclear)
-      if (name === '--all') r.all = true
+      if (name === '--all' || name === '--patch' || name === '--interactive') r.all = true
       if (name === '--author') { const v = eq > 0 ? t.slice(eq + 1) : args[++i]?.text; if (v !== undefined) r.author = v; continue }
       if (COMMIT_LONG_WITH_ARG.has(name)) { if (eq < 0 && name !== '--gpg-sign') i++; continue }
       if (w.dyn) dyn(w)
@@ -140,7 +143,7 @@ export function parseCommitArgs(args) {
     let takesValue = false
     for (let k = 1; k < t.length; k++) {
       const ch = t[k]
-      if (ch === 'a') r.all = true
+      if (ch === 'a' || ch === 'p') r.all = true
       if (COMMIT_SHORT_WITH_ARG.has(ch)) { takesValue = true; if (k === t.length - 1) i++; break }
     }
     if (w.dyn && !takesValue) dyn(w)

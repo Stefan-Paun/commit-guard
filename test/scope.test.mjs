@@ -363,6 +363,11 @@ test('commit --pathspec-from-file scans the working tree like -a', () => {
   for (const o of ['--pathspec-from-file=list', '--pathspec-from-file list', '--pathspec-fr=list', '--pathspec-from-file=-']) assert.equal(decision(`git commit -m x ${o}`, d), 'deny', o)
 })
 
+test('commit -p scans the working tree like -a: the answers can come from a pipe', () => {
+  const d = editedKey()
+  for (const cmd of ['yes | git commit -p -m x', 'yes | git commit --patch -m x', 'git commit -pm x']) assert.equal(decision(cmd, d), 'deny', cmd)
+})
+
 test('xargs git push/commit is unclear, because the words from its input are unknown', () => {
   const d = editedKey()
   g(d, 'branch', 'xargs')

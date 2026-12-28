@@ -101,6 +101,10 @@ const COMMITS = [
   ['git commit -m x a.txt b.txt', { paths: ['a.txt', 'b.txt'] }],
   ['git commit -m x -- a.txt -b', { paths: ['a.txt', '-b'] }],
   ['git commit -S -m x', { all: false, paths: [] }],
+  ['git commit -p -m x', { all: true }], // may take any change of a tracked file
+  ['git commit --patch -m x', { all: true }],
+  ['git commit --interactive', { all: true }],
+  ['git commit -mp', { all: false }],
 ]
 for (const [src, want] of COMMITS) {
   test(`commit args ${src}`, () => {
