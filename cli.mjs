@@ -3,7 +3,7 @@
 // CLAUDE_CONFIG_DIR); the home-folder default is only computed at run time.
 import { execFileSync } from 'node:child_process'
 import {
-  readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, renameSync, statSync,
+  writeFileSync, existsSync, mkdirSync, copyFileSync, renameSync, statSync,
   accessSync, mkdtempSync, rmSync, realpathSync, constants,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -14,6 +14,7 @@ import {
   parseSettings, hookCommand, findWaechterHooks, matcherCovers, addHook, removeHook,
   formatSettings, lineDiff, compactDiff, validateConfig, DEFAULT_MATCHER,
 } from './setup.mjs'
+import { readText } from './waechter.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const OWN_SCRIPT = (() => {
@@ -120,7 +121,7 @@ export async function init(opts, io, env = process.env) {
   const dir = claudeDir(opts, env)
   const settingsPath = join(dir, 'settings.json')
   const exists = existsSync(settingsPath)
-  const before = exists ? readFileSync(settingsPath, 'utf8') : ''
+  const before = exists ? readText(settingsPath) : ''
   let current
   try {
     current = parseSettings(before, settingsPath)
@@ -168,7 +169,7 @@ export async function init(opts, io, env = process.env) {
   }
 
   if (result.changes.length) {
-    const now = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : ''
+    const now = existsSync(settingsPath) ? readText(settingsPath) : ''
     if (now !== before) {
       io.stderr.write(`waechter init: ${settingsPath} was changed meanwhile; nothing was written. Run init again.\n`)
       return 1
@@ -272,7 +273,7 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
     add('settings', 'fail', `${settingsPath} does not exist`, `Run: ${SELF} init (add --ziel <folder> if Claude Code uses another folder).`)
   } else {
     try {
-      settings = parseSettings(readFileSync(settingsPath, 'utf8'), settingsPath)
+      settings = parseSettings(readText(settingsPath), settingsPath)
       add('settings', 'ok', `${settingsPath} is readable`)
     } catch (e) {
       add('settings', 'fail', e.message.replace(/ Nothing was changed.*$/, ''), 'Fix the JSON by hand (or restore a waechter-backup file next to it).')
@@ -286,7 +287,7 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
     add('config', 'warn', `no config at ${cfgPath}: only the built-in secret patterns run and no repo counts as public`, `Run: ${SELF} init, then set publicRepoPatterns in the new file. With the plugin, create the file by hand instead (README, Configure).`)
   } else {
     try {
-      config = parseSettings(readFileSync(cfgPath, 'utf8'), cfgPath)
+      config = parseSettings(readText(cfgPath), cfgPath)
       const { errors, warnings } = validateConfig(config)
       if (errors.length) add('config', 'fail', `${cfgPath}: ${errors.join('; ')}`, 'Fix these fields; compare with config.example.json.')
       else if (warnings.length) add('config', 'warn', `${cfgPath}: ${warnings.join('; ')}`, 'Remove or rename these fields; compare with config.example.json.')

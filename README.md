@@ -264,7 +264,7 @@ Claude Code runs commands of the Bash tool through Git Bash, so the parser reads
 }
 ```
 
-The default config path is `%USERPROFILE%\.config\waechter\config.json`; set `XDG_CONFIG_HOME` or `WAECHTER_CONFIG` to use another place.
+The default config path is `%USERPROFILE%\.config\waechter\config.json`; set `XDG_CONFIG_HOME` or `WAECHTER_CONFIG` to use another place. The file may start with a byte order mark or be UTF-16, which is what Windows PowerShell 5.1 writes.
 
 ## Test
 

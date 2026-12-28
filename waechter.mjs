@@ -66,13 +66,20 @@ export const DEFAULT_CONFIG = {
   auditMaxBytes: 1000000, // rotate after this size, three generations are kept
 }
 
+/** Text of a JSON file. Windows editors and PowerShell 5.1 save it with a byte order mark or as UTF-16, which JSON.parse rejects. */
+export function readText(path) {
+  const bytes = readFileSync(path)
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe
+  return bytes.toString(utf16 ? 'utf16le' : 'utf8').replace(/^\ufeff/, '')
+}
+
 export function loadConfig(path) {
   const candidates = [path, process.env.WAECHTER_CONFIG, join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'waechter', 'config.json')]
   for (const p of candidates) {
     if (!p || !existsSync(p)) continue
     let own
     // the messages never quote the file: it may hold private patterns (addresses, phone numbers)
-    try { own = JSON.parse(readFileSync(p, 'utf8')) } catch (e) { throw new ConfigError(p, e instanceof SyntaxError ? 'not valid JSON' : `not readable (${e.code ?? e.name})`) }
+    try { own = JSON.parse(readText(p)) } catch (e) { throw new ConfigError(p, e instanceof SyntaxError ? 'not valid JSON' : `not readable (${e.code ?? e.name})`) }
     if (own === null || typeof own !== 'object' || Array.isArray(own)) throw new ConfigError(p, 'must be a JSON object')
     const problem = regexProblem(own)
     if (problem) throw new ConfigError(p, problem)

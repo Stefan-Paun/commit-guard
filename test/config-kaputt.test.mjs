@@ -69,6 +69,18 @@ test('kaputte Config: Schreiben fragt, eingebaute Muster blocken weiter', () => 
   assert.match(r.permissionDecisionReason, /not valid JSON/)
 })
 
+test('Config mit BOM oder in UTF-16 (Windows-Editor, PowerShell 5.1) ist nicht kaputt, ihre Regeln gelten', () => {
+  const d = repo()
+  const text = JSON.stringify({ publicRepoPatterns: ['example/repo'], blockedBranches: ['main'] })
+  for (const [name, inhalt] of [['UTF-8 mit BOM', '\ufeff' + text], ['UTF-16', Buffer.from('\ufeff' + text, 'utf16le')]]) {
+    assert.equal(lauf(inhalt, 'ls', d).permissionDecision, undefined, name)
+    const r = lauf(inhalt, 'git push origin main', d)
+    assert.equal(r.permissionDecision, 'deny', name)
+    assert.match(r.permissionDecisionReason, /blocked list/, name)
+  }
+  assert.match(lauf('\ufeff{kaputt', 'git push origin main', d).permissionDecisionReason, /not valid JSON/)
+})
+
 test('heile Config: nichts ändert sich', () => {
   const d = repo()
   assert.equal(lauf('{"sensitiveFilePatterns":"default"}', 'ls', d).permissionDecision, undefined)

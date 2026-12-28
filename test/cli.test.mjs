@@ -216,6 +216,25 @@ test('doctor finds broken settings JSON', () => {
   assert.equal(status(doctor({ ziel, config: cfg }), 'settings'), 'fail')
 })
 
+test('init and doctor read files with a byte order mark or in UTF-16 (Windows editors, PowerShell 5.1)', () => {
+  for (const encode of [s => Buffer.from('\ufeff' + s), s => Buffer.from('\ufeff' + s, 'utf16le')]) {
+    const { ziel, cfg } = installed()
+    const file = join(ziel, 'settings.json')
+    for (const f of [file, cfg]) writeFileSync(f, encode(readFileSync(f, 'utf8')))
+    const checks = doctor({ ziel, config: cfg })
+    for (const name of ['settings', 'config', 'hook']) assert.equal(status(checks, name), 'ok', name)
+
+    const original = encode(JSON.stringify(FOREIGN))
+    writeFileSync(file, original)
+    const r = run(['init', '--ziel', ziel, '--config', cfg, '--ja'], temp())
+    assert.equal(r.code, 0, r.err)
+    const s = JSON.parse(readFileSync(file, 'utf8'))
+    assert.deepEqual(s.hooks.PreToolUse.map(g => g.hooks[0].command), ['other-guard', hookCommand(SCRIPT)])
+    const backup = readdirSync(ziel).find(f => f.startsWith('settings.json.waechter-backup-'))
+    assert.deepEqual(readFileSync(join(ziel, backup)), original, 'the backup keeps the old bytes')
+  }
+})
+
 test('doctor finds a matcher that does not cover Bash, and warns about writeCheck without Write', () => {
   const { ziel, cfg } = installed()
   writeFileSync(join(ziel, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: hookCommand(SCRIPT) }] }] } }))
