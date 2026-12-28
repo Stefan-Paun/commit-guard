@@ -731,17 +731,7 @@ export function check(input, config, info) {
     if (g.sub === null || g.info) return
     const pushed = g.sub === 'subtree' ? subtreePush(g.args) : undefined
     if (pushed) { g.sub = 'push'; g.args = pushed }
-    if (g.sub === 'rebase') { for (const text of execTexts(g.args)) runShell(text, g, dir, assigns, depth); return }
-    // the command runs in other repos (submodules) or at other commits, so it cannot be checked like a typed one
-    if ((g.sub === 'submodule' || g.sub === 'bisect') && HIDDEN_GIT.test(textOf(g.args))) hidden.push({ by: `git ${g.sub}`, ctx: dir === null ? { dir: cwd, config } : ctxOf(dir, g, assigns) })
-    if (g.sub !== 'push' && g.sub !== 'commit') {
-      const target = (g.sub === 'switch' || g.sub === 'checkout') && dir !== null ? switchTarget(g.sub, g.args) : undefined
-      if (target) switches.push({ ctx: ctxOf(dir, g, assigns), target })
-      if (g.sub === 'config' || g.sub === 'remote') settings.push(...configChanges(g.sub, g.args))
-      if (GIT_BUILTINS.has(g.sub)) return
-      resolveAlias(g, dir, assigns, depth)
-      return
-    }
+    if (g.sub !== 'push' && g.sub !== 'commit') { handleOther(g, dir, assigns, depth); return }
     if (dir === null) { unclear.push('the directory is unknown after a cd with a variable or "cd -"'); return }
     const ctx = ctxOf(dir, g, assigns)
     // Created earlier in the same command, or a typo (then the shell stays where it is): git cannot be asked about it now.
@@ -765,6 +755,31 @@ export function check(input, config, info) {
       for (const state of states) { const repo = repoInfo(state, config); found.push(repo && checkCommit(g.args, repo, config)) }
     }
     for (const v of found) if (v) verdicts.push({ ...v, kind: `git ${g.sub}`, where: ctx })
+  }
+
+  /** Other subcommands: some start commands themselves, some change what a later push or commit in the same line does. */
+  function handleOther(g, dir, assigns, depth) {
+    switch (g.sub) {
+      case 'rebase':
+        for (const text of execTexts(g.args)) runShell(text, g, dir, assigns, depth)
+        return
+      case 'submodule':
+      case 'bisect': // the command runs in other repos or at other commits, so it cannot be checked like a typed one
+        if (HIDDEN_GIT.test(textOf(g.args))) hidden.push({ by: `git ${g.sub}`, ctx: dir === null ? { dir: cwd, config } : ctxOf(dir, g, assigns) })
+        return
+      case 'switch':
+      case 'checkout': {
+        const target = dir === null ? undefined : switchTarget(g.sub, g.args)
+        if (target) switches.push({ ctx: ctxOf(dir, g, assigns), target })
+        return
+      }
+      case 'config':
+      case 'remote':
+        settings.push(...configChanges(g.sub, g.args).filter(c => SAFE_CONFIG.test(c)))
+        return
+      default:
+        if (!GIT_BUILTINS.has(g.sub)) resolveAlias(g, dir, assigns, depth)
+    }
   }
 
   /** HEAD as it is now (undefined) and after every earlier switch in the same repo: any of them may fail, so all count. */
