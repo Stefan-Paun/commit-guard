@@ -42,7 +42,7 @@
 - The READMEs now say that commands of Claude Code's PowerShell tool (usually on under Windows) are not checked and how to turn it off; `waechter doctor` warns about it. With warnings, `doctor` ends with “No errors, 1 warning.” instead of “All good.”
 
 ### Documentation
-- All known limits are in one list near the top of the README, some of them for the first time (commits made without `git commit`, publishing without `git push`, MCP tools, the ignore list of a cloned repo).
+- The most important known limits are in one list near the top of the README, some of them for the first time (commits made without `git commit`, publishing without `git push`, submodule commits, MCP tools, the ignore list of a cloned repo).
 - How commands are read moved to `docs/commands.md`, in English and German. The push rules are a table.
 - New: `SECURITY.md` says how to report a gap privately.
 

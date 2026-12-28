@@ -50,7 +50,7 @@ waechter is there for mistakes. It is no lock against an agent or a script that 
 
 - **It only sees Claude's Bash commands** (and file writes, with the [write check](#write-check-optional)). Commands you type yourself, scripts that call git (`./release.sh`, `npm run release`), code in a heredoc for another program and MCP tools pass unseen.
 - **Commands from Claude Code's [PowerShell tool](https://code.claude.com/docs/en/tools-reference#powershell-tool) are not checked** either. On Windows that tool is usually on: see [Windows](#windows).
-- **The push check does not read content.** It looks at branches, flags and addresses. A key that is already in a commit, for example one you made by hand, goes through on push.
+- **The push check does not read content.** It looks at branches, flags and addresses. A key that is already in a commit, for example one you made by hand, goes through on push. Commits in submodules that a push uploads along (`--recurse-submodules`) are not looked at at all.
 - **Commits made without `git commit` are not scanned**: `git merge`, `git rebase`, `git cherry-pick`, `git revert` and `git am`, also with `--continue`.
 - **Publishing without `git push` is not checked**: `gh repo create --push`, `gh repo edit --visibility public`, `gh gist create`, or the text of tags and pull requests.
 - **It looks before the command runs.** Files count as they are at that moment: in `npm run build && git add -A && git commit …` waechter does not see what the build changes. Nor does it see most other steps of the same line, for example the author addresses in `git merge x && git push`. [These it follows](docs/commands.md#steps-earlier-in-the-same-command).
@@ -76,7 +76,7 @@ waechter adds to a secret scanner and does not replace one. Use [gitleaks](https
 
 ## What it checks
 
-**On `git commit`** it scans the added lines of the staged diff (or `HEAD` diff with `-a` or `-p`). If the same command runs `git add` first, the files that it names count too, as they are on disk, new ones included. The commit message (`-m`, `--trailer`, `-F` with a file that exists already) is checked for the same patterns:
+**On `git commit`** it scans the added lines of the staged diff (or `HEAD` diff with `-a` or `-p`). If the same command runs `git add` first, the files that it names count too, as they are on disk, new ones included. The commit message counts too if it is written out in the command (`-m`, `--trailer`) or in a file that exists already (`-F`); what a variable or `$(…)` puts into it is not seen. It looks for the same patterns everywhere:
 
 | # | Pattern | Source |
 |---|---------|--------|
