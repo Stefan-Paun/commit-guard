@@ -493,13 +493,18 @@ test('git add before the commit: what it takes is scanned, new files included', 
   }
   for (const cmd of ['git add k.txt && git commit -m x', 'git add . && git commit -m x', 'git add -A; git commit -m x; git push origin main', 'git add --all\ngit commit -m x', 'git stage k.txt && git commit -m x', 'git add *.txt && git commit -m x',
     'git add a.txt k.txt && git commit -m x', 'git add -vf -- k.txt && git commit -m x', 'cd sub && git add ../k.txt && git commit -m x', 'cd sub && git add -A && git commit -m x', 'git -C sub add :/ && git commit -m x',
-    'git add k.txt && git commit -am x', 'git add k.txt && git commit -m x a.txt', 'git commit -m a a.txt; git add k.txt; git commit -m b', 'git all && git commit -m x', 'git wip', "bash -c 'git add k.txt && git commit -m x'",
-    // the paths are not known here, so everything that could be added counts
-    'git add "$F" && git commit -m x', 'for f in *.txt; do git add "$f"; done; git commit -m x', 'git add {a,k}.txt && git commit -m x', 'git add --pathspec-from-file=list && git commit -m x', 'git ls-files -o | xargs git add && git commit -m x']) {
+    'git add k.txt && git commit -am x', 'git add k.txt && git commit -m x a.txt', 'git commit -m a a.txt; git add k.txt; git commit -m b', 'git all && git commit -m x', 'git wip', "bash -c 'git add k.txt && git commit -m x'"]) {
     const v = run(cmd, d)
     assert.equal(v?.decision, 'deny', cmd)
     assert.match(v.reason, /AWS access key in k\.txt\. /, cmd)
   }
+  // the paths are not known here, so everything that could be added counts, and the message says so
+  for (const cmd of ['git add "$F" && git commit -m x', 'for f in *.txt; do git add "$f"; done; git commit -m x', 'git add {a,k}.txt && git commit -m x', 'git add --pathspec-from-file=list && git commit -m x', 'git ls-files -o | xargs git add && git commit -m x',
+    'git --icase-pathspecs add K.TXT && git commit -m x', '(cd "$X" && git add .); git commit -m x']) {
+    assert.equal(decision(cmd, d), 'deny', cmd)
+    assert.match(run(cmd, d).reason, /AWS access key in k\.txt; which files git add takes cannot be read.*every changed file counts/, cmd)
+  }
+  assert.doesNotMatch(run('git add "$F" && git -c user.email=bad@example.test commit -m x', mk(PUBLIC)).reason, /every changed file/, 'only if the finding is in a file')
   for (const cmd of ['git add k.txt && git commit -m x', 'git add -A && git commit -m x']) assert.equal(decision(cmd, priv), 'ask', cmd)
   // these leave it out
   for (const cmd of ['git commit -m x', 'git add a.txt && git commit -m x', 'git add sub && git commit -m x', 'cd sub && git add . && git commit -m x', 'git add -u && git commit -m x', 'git add -p && git commit -m x', 'git add -n . && git commit -m x',
@@ -560,7 +565,7 @@ test('git add before the commit: .gitignore, allow list, skipScanPaths, file nam
 })
 test('git add of a file that only an earlier step creates is unclear', () => {
   const d = mk(PUBLIC)
-  for (const cmd of ['echo x > new.txt && git add new.txt && git commit -m x', 'cp a.txt b.txt; git add a.txt b.txt; git commit -m x', 'cd sub && git add new.txt && git commit -m x']) {
+  for (const cmd of ['echo x > new.txt && git add new.txt && git commit -m x', 'cp a.txt b.txt; git add a.txt b.txt; git commit -m x', 'cd sub && git add new.txt && git commit -m x', 'rm a.txt; mkdir a.txt; mv x a.txt/new.txt; git add a.txt/new.txt; git commit -m x']) {
     const v = run(cmd, d)
     assert.equal(v?.decision, 'deny', cmd)
     assert.match(v.reason, /(new|b)\.txt does not exist yet.*own command/, cmd)

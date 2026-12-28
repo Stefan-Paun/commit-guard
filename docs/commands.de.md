@@ -22,7 +22,7 @@ Er kennt die übliche Shell-Syntax, nicht die ganze. Ein Befehl, der einen git-A
 Der Hook läuft vor dem Befehl; was ein früherer Schritt tun wird, ist also noch nicht passiert. Diese Schritte verfolgt der Wächter:
 
 - `cd` und `export`. Ein `cd` in einen vorhandenen Ordner gilt als ausgeführt, auch hinter einer Bedingung.
-- `git add`: Die genannten Dateien werden so geprüft, wie sie auf der Platte liegen, neue eingeschlossen. Sind die Pfade nicht zu erkennen (Variable, `xargs`, `{a,b}`), zählt jede geänderte Datei. Was schon gestagt ist, zählt ebenfalls, denn das `add` kann scheitern; in der Meldung steht dann `(staged earlier)`. Neue Dateien werden gelesen, bevor ein Clean-Filter auf ihnen gelaufen ist.
+- `git add`: Die genannten Dateien werden so geprüft, wie sie auf der Platte liegen, neue eingeschlossen. Sind die Pfade nicht zu erkennen (Variable, `xargs`, `{a,b}`), zählt jede geänderte Datei, und die Meldung sagt das. Was schon gestagt ist, zählt ebenfalls, denn das `add` kann scheitern; in der Meldung steht dann `(staged earlier)`. Neue Dateien werden gelesen, bevor ein Clean-Filter auf ihnen gelaufen ist.
 - `git switch` und `git checkout`: Ein Push wird für den alten und den neuen Branch geprüft.
 - `git tag`: Ein Tag, das der Befehl erst anlegt, zählt mit der Adresse, die es bekommen wird.
 - `git remote add`/`set-url` und die Einstellungen für Identität und Push aus `git config`.

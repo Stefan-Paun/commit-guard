@@ -318,10 +318,9 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
   if (settings) {
     const hooks = findWaechterHooks(settings)
     const forBash = hooks.filter(h => matcherCovers(h.matcher, 'Bash'))
-    const plugin = settings.enabledPlugins?.[PLUGIN] === true
-    if (plugin && hooks.length) add('twice', 'warn', `installed twice, as the plugin ${PLUGIN} and in hooks.PreToolUse: every command is checked twice`, `Keep one of them; to take the entry out, run: ${SELF} init --remove`)
-    if (plugin && !hooks.length) {
+    if (settings.enabledPlugins?.[PLUGIN] === true) {
       add('hook', 'ok', `the plugin ${PLUGIN} is switched on (its hook covers Bash and file writes)`)
+      if (hooks.length) add('twice', 'warn', 'there is an entry in hooks.PreToolUse as well, so every command is checked twice', `Keep one of them; to take the entry out, run: ${SELF} init --remove`)
       script = pluginScript(dirname(settingsPath))
       which = 'the installed plugin'
     } else if (!hooks.length) add('hook', 'fail', `no waechter entry in hooks.PreToolUse, and the plugin ${PLUGIN} is not switched on`, `Install the plugin (README, Install), or run: ${SELF} init`)

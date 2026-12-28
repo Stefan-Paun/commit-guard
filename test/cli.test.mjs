@@ -239,8 +239,11 @@ test('doctor knows the plugin: no entry in settings.json is needed then, and the
   assert.equal(fine.code, 0, fine.out)
   assert.match(fine.out, /✓ the plugin waechter@waechter is switched on.*\n✓ self-test of the installed plugin: /)
 
+  both.hooks.PreToolUse[0].hooks[0].command = hookCommand(join(dir, 'gone', 'waechter.mjs')) // a leftover entry does not make the plugin wrong
   writeFileSync(settings, JSON.stringify({ ...both, enabledPlugins: { 'waechter@waechter': true } }))
-  assert.equal(status(doctor({ ziel, config: cfg }), 'twice'), 'warn')
+  const doubled = doctor({ ziel, config: cfg })
+  assert.equal(status(doubled, 'twice'), 'warn')
+  assert.deepEqual(doubled.filter(c => c.status === 'fail'), [])
   for (const enabledPlugins of [{ 'waechter@waechter': false }, { 'waechter@somewhere-else': true }, null]) {
     writeFileSync(settings, JSON.stringify({ enabledPlugins }))
     assert.equal(status(doctor({ ziel, config: cfg }), 'hook'), 'fail', JSON.stringify(enabledPlugins))

@@ -171,8 +171,8 @@ export const BRACES = /\{.*(?:,|\.\.).*\}/s
 
 /**
  * What `git add` takes from the working tree; undefined when it stages nothing (--dry-run, --refresh, no paths).
- * @returns {{paths:string[], force:boolean, tracked:boolean}|undefined} `paths` = pathspecs, empty = the whole tree: asked for (-A, -u, -p),
- * or because nobody can tell the paths here (a variable, braces, a list in a file); `force`: ignored files too; `tracked`: no new files
+ * @returns {{paths:string[], unknown:boolean, force:boolean, tracked:boolean}|undefined} `paths` = pathspecs, empty = the whole tree: asked
+ * for (-A, -u, -p), or because the paths are `unknown` (a variable, braces, a list in a file); `force`: ignored files too; `tracked`: no new files
  */
 export function parseAddArgs(args) {
   const paths = []
@@ -197,9 +197,9 @@ export function parseAddArgs(args) {
   const has = (...names) => names.some(n => given.has(n))
   if (has('--dry-run', '--refresh', '--help')) return undefined
   const tracked = has('--update', '--patch', '--edit', '--renormalize')
-  const whole = unknown || has('--pathspec-from-file')
-  if (!paths.length && !whole && !tracked && !has('--all', '--no-ignore-removal', '--interactive')) return undefined
-  return { paths: whole ? [] : paths, force: has('--force'), tracked }
+  unknown ||= has('--pathspec-from-file')
+  if (!paths.length && !unknown && !tracked && !has('--all', '--no-ignore-removal', '--interactive')) return undefined
+  return { paths: unknown ? [] : paths, unknown, force: has('--force'), tracked }
 }
 
 const PUSH_LONG_WITH_ARG = new Set(['--receive-pack', '--exec', '--push-option'])

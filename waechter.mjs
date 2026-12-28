@@ -547,10 +547,11 @@ function checkCommit(args, repo, config, earlier = {}) {
     const onDisk = scanDiff(textOfDiffs([...own, ...added]), config, repo.isPublic, allow)
     findings.forEach((f, i) => { if (!onDisk.includes(f)) findings[i] = `${f} (staged earlier)` })
   }
-  const message = [...opts.messages, ...opts.messageFiles.map(f => messageFrom(ctx.dir, f))].join('\n')
-  findings.push(...new Set(scanText(message, buildPatterns(config, repo.isPublic)).map(f => `${f.kind} in the commit message`)))
   const namesOf = list => new Set(list.flatMap(r => r.names).filter(Boolean).flatMap(n => n.split('\0')).filter(Boolean))
   findings.push(...sensitiveFiles([...namesOf(reads)], config, allow))
+  const inFiles = findings.length > 0
+  const message = [...opts.messages, ...opts.messageFiles.map(f => messageFrom(ctx.dir, f))].join('\n')
+  findings.push(...new Set(scanText(message, buildPatterns(config, repo.isPublic)).map(f => `${f.kind} in the commit message`)))
   let ignoreNote = ''
   if (namesOf([staged, ...own]).has(IGNORE_FILE)) ignoreNote = `${IGNORE_FILE}: ignore list changed`
   // earlier steps of the same command have not run yet, so the stage does not show what they do
@@ -564,9 +565,11 @@ function checkCommit(args, repo, config, earlier = {}) {
   }
   const entropy = entropyFindings(config, o => scanEntropyDiff(diff, o), allow)
   // Changes to the allow list and unreadable diffs never pass silently, and never harder than a question: the user decides.
-  const parts = [...findings, unreadable ? 'could not read the diff, so its content is unchecked' : '', ignoreNote, listed([...entropy.hard, ...entropy.soft])].filter(Boolean)
+  const random = listed([...entropy.hard, ...entropy.soft])
+  const parts = [...findings, unreadable ? 'could not read the diff, so its content is unchecked' : '', ignoreNote, random].filter(Boolean)
   findings.push(...entropy.hard)
   if (!parts.length) return
+  if ((inFiles || random) && adds.some(a => a.unknown)) parts.push('which files git add takes cannot be read from this command, so every changed file counts')
   const text = `waechter: ${parts.join('; ')}`
   const rule = !findings.length && unreadable ? 'diff-unlesbar' : findingRule(findings[0] ?? (ignoreNote ? IGNORE_FILE : 'entropy'))
   if (!findings.length) return { decision: 'ask', rule, reason: `${text}. Commit anyway?` }
@@ -766,8 +769,8 @@ function blindSpot(ctx, sub, createsRepo) {
 
 /** A path that `git add` names, but that is neither there nor tracked (then it would be a deletion): an earlier step is about to create it. */
 function isMissing(ctx, path) {
-  if (/[*?[\\]|^:/.test(path) || lstatSync(resolveFrom(ctx.dir, path), { throwIfNoEntry: false })) return false // a pattern may match nothing
-  return !gitStr(ctx, ['ls-files', '--', path])
+  if (/[*?[\\]|^:/.test(path)) return false // a pattern may match nothing
+  try { lstatSync(resolveFrom(ctx.dir, path)); return false } catch { return !gitStr(ctx, ['ls-files', '--', path]) }
 }
 
 const SEVERITY = { deny: 2, ask: 1 }
@@ -998,7 +1001,7 @@ export function check(input, config, info) {
       case 'stage': {
         stages = true
         const add = parseAddArgs(g.args)
-        if (add) adds.push({ ...add, ...(dir === null || g.icase ? { paths: [] } : {}), ctx: ctxOf(dir ?? cwd, g, assigns) }) // unknown: everything counts
+        if (add) adds.push({ ...add, ...(dir === null || g.icase ? { paths: [], unknown: true } : {}), ctx: ctxOf(dir ?? cwd, g, assigns) })
         return
       }
       case 'update-index':

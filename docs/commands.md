@@ -22,7 +22,7 @@ It knows the usual shell syntax, not all of it. A command that is written to hid
 The hook runs before the command, so what an earlier step will do has not happened yet. waechter follows these steps:
 
 - `cd` and `export`. A `cd` to an existing folder counts as done, even behind a condition.
-- `git add`: the files that it names are checked as they are on disk, new ones included. If the paths cannot be known (a variable, `xargs`, `{a,b}`), every changed file counts. What is staged already counts as well, because the `add` may fail; the message then says `(staged earlier)`. New files are read before any clean filter has run on them.
+- `git add`: the files that it names are checked as they are on disk, new ones included. If the paths cannot be known (a variable, `xargs`, `{a,b}`), every changed file counts, and the message says so. What is staged already counts as well, because the `add` may fail; the message then says `(staged earlier)`. New files are read before any clean filter has run on them.
 - `git switch` and `git checkout`: a push is checked for the old and the new branch.
 - `git tag`: a tag that the command makes first counts with the address it will get.
 - `git remote add`/`set-url`, and the identity and push settings of `git config`.

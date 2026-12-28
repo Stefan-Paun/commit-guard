@@ -124,7 +124,7 @@ test('commit args: texts and files of the message', () => {
 // ---- add
 const ADDS = [
   ['git add a.txt sub', { paths: ['a.txt', 'sub'], force: false, tracked: false }],
-  ['git add -A', { paths: [], force: false, tracked: false }],
+  ['git add -A', { paths: [], unknown: false, force: false, tracked: false }],
   ['git add --al sub', { paths: ['sub'] }],
   ['git add -vf a.txt', { paths: ['a.txt'], force: true }],
   ['git add -u', { paths: [], tracked: true }],
@@ -136,11 +136,11 @@ const ADDS = [
   ['git add --chmod +x run.sh', { paths: ['run.sh'] }],
   ['git add -- -odd', { paths: ['-odd'] }],
   // the paths are unknown: the whole tree
-  ['git add "$F" a.txt', { paths: [] }],
-  ['git add $OPTIONS', { paths: [] }],
-  ['git add src/{a,b}.js', { paths: [] }],
-  ['git add --pathspec-from-file list', { paths: [] }],
-  ['git add --pathspec-fr=-', { paths: [] }],
+  ['git add "$F" a.txt', { paths: [], unknown: true }],
+  ['git add $OPTIONS', { paths: [], unknown: true }],
+  ['git add src/{a,b}.js', { paths: [], unknown: true }],
+  ['git add --pathspec-from-file list', { paths: [], unknown: true }],
+  ['git add --pathspec-fr=-', { paths: [], unknown: true }],
   // these stage nothing
   ['git add', undefined],
   ['git add -v', undefined],
