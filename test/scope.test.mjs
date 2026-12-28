@@ -314,3 +314,49 @@ test('commit --pathspec-from-file scans the working tree like -a', () => {
   assert.equal(run('git commit -m x', d), undefined, 'nothing staged')
   for (const o of ['--pathspec-from-file=list', '--pathspec-from-file list', '--pathspec-fr=list', '--pathspec-from-file=-']) assert.equal(decision(`git commit -m x ${o}`, d), 'deny', o)
 })
+
+// ---- git push/commit inside the arguments of something else
+test('paths and addresses that contain git and push/commit are no hidden git call', () => {
+  const d = mk(PUBLIC)
+  for (const cmd of ['ls src/git/push.js', 'sed -n 1,20p src/git/push.js', 'npx prettier --check src/git/commit.ts', 'node --test test/git/push.test.mjs', 'mkdir -p docs/git/commit', 'python3 "C:\\src\\git\\push.py"',
+    'pip install "git+https://github.com/example/push-notifications.git"', 'npm i git+ssh://git@github.com/example/push.git', 'curl git://host.invalid/push', 'vim git push.md', 'cp -r git old/push', 'npx tool git commit-msg'])
+    assert.equal(run(cmd, d), undefined, cmd)
+  for (const cmd of ['ssh host /usr/bin/git push', 'ssh host "cd x; git push; ls"', 'ssh host "git.exe push"', 'node -e "run([\'git\', \'push\'])"', 'npm run git:push', 'make x="$(which git) push"', 'watch "git -C src/git/push commit"', 'foo "git push."',
+    'python3 -c "import git; git.Repo(\'.\').git.push(\'origin\', \'old\')"'])
+    assert.equal(decision(cmd, d), 'deny', cmd)
+})
+test('git submodule foreach and git bisect run are searched for git push/commit', () => {
+  const d = mk(PUBLIC)
+  const priv = mk(PRIVATE)
+  for (const cmd of ['git submodule foreach git push origin old', "git submodule foreach --recursive 'git commit -am x'", 'git bisect run git push']) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, /git (submodule|bisect) gets/, cmd)
+    assert.equal(decision(cmd, priv), 'ask', cmd)
+  }
+  assert.equal(decision(`git -C '${d}' submodule foreach git push`, priv), 'deny', 'the repo that -C names counts')
+  for (const cmd of ['git submodule foreach git pull', 'git submodule update --init', 'git submodule add git@github.com:example/push.git', 'git bisect run npm test', 'git log --grep "git push"'])
+    assert.equal(run(cmd, d), undefined, cmd)
+})
+test('git rebase --exec: its commands are checked like typed ones', () => {
+  const d = mk(PUBLIC)
+  for (const cmd of ["git rebase -x 'git push origin old' HEAD~1", 'git rebase --exec="make && git push origin old" main', "git rebase --exec 'npm test' --exec 'git push origin old' main", "git rebase -ix 'git push origin old' main", "cd sub && git rebase '-xgit push origin old' main"])
+    assert.match(run(cmd, d)?.reason ?? '', /blocked list/, cmd)
+  assert.equal(decision("git rebase -x 'git push origin old' main", mk(PRIVATE)), undefined)
+  // the usual way to repair author addresses stays open, a wrong address does not
+  assert.equal(run("git rebase -x 'git commit --amend --no-edit --reset-author' main", d), undefined)
+  assert.equal(decision("git rebase -x 'git commit --amend --no-edit --author=\"T <private@example.test>\"' main", d), 'deny')
+  for (const cmd of ["git rebase -x 'npm test' main", 'git rebase main', 'git rebase --onto main old', 'git rebase -X theirs main']) assert.equal(run(cmd, d), undefined, cmd)
+})
+test('git subtree push is checked like a push', () => {
+  const d = mk(PUBLIC)
+  for (const cmd of ['git subtree push --prefix=sub origin old', 'git subtree push -P sub origin old', 'git subtree --prefix sub push origin old', 'git subtree push --prefix=sub origin main:old', 'git subtree push --prefix=sub origin old:x'])
+    assert.match(run(cmd, d)?.reason ?? '', /blocked list/, cmd)
+  assert.equal(decision('git subtree push --prefix=sub origin "$B"', d), 'deny')
+  for (const cmd of ['git subtree push --prefix=sub origin gh-pages', 'git subtree push --prefix=old origin gh-pages', 'git subtree split --prefix=sub -b old', 'git subtree pull --prefix=sub origin old'])
+    assert.equal(run(cmd, d), undefined, cmd)
+  assert.equal(decision('git subtree push --prefix=sub origin +gh-pages', d, { ...cfg, blockForcePush: true }), 'deny')
+  assert.equal(run('git subtree push --prefix=sub origin old', mk(PRIVATE)), undefined)
+  g(d, 'commit', '-q', '--allow-empty', '-m', 'x', '--author=T <private@example.test>')
+  assert.equal(decision('git subtree push --prefix=sub origin gh-pages', d), 'deny', 'author address')
+})

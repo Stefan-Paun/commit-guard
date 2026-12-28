@@ -581,7 +581,8 @@ function checkWrite(input, config, info) {
 // Programs that only print or search text: `echo "git push"` is not a git call.
 const TEXT_ONLY = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'cat', 'head', 'tail', 'wc', 'man', 'which', 'whereis', 'type', 'true', 'false', 'test', '['])
 // A non-git program whose arguments mention `git ... push|commit` (python -c "os.system('git push')", find -exec git push \;, ssh host git push).
-const HIDDEN_GIT = /(?<![.\w-])git(?![\w.-])[\s\S]*?\b(push|commit)\b/i
+// Not as part of a path, address or longer name: src/git/push.js, git+https://host/push, git commit-msg.
+const HIDDEN_GIT = /(?<![.\w-])git(?:\.exe)?(?![\w.@+/\\-])[\s\S]*?(?<![\w/-])(push|commit)(?![\w/-]|\.\w)/i
 
 // Subcommands that git itself provides: an alias of the same name is ignored by git. Anything else may be an alias.
 const GIT_BUILTINS = new Set(`add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore check-ref-format checkout cherry cherry-pick
@@ -595,6 +596,27 @@ update-server-info lfs filter-repo`.split(/\s+/))
 
 const MAX_ALIAS_DEPTH = 5
 
+const textOf = words => words.map(w => w.text).join(' ')
+
+/** Shell text that `git rebase` runs after each commit: `-x cmd`, `--exec cmd`, `--exec=cmd`. */
+const execTexts = args => args.flatMap((a, i) => {
+  const m = /^(?:-[a-zA-Z]*?x|--ex(?:ec?)?(?:=|$))(.*)$/s.exec(a.text)
+  return m ? [m[1] || (args[i + 1]?.text ?? '')] : []
+})
+
+/** `git subtree push --prefix=dir <repo> [+][src:]dst` as the words of the `git push` it runs; without a source it takes HEAD. */
+function subtreePush(args) {
+  const words = []
+  for (let i = 0; i < args.length; i++) {
+    if (/^(-[Pbm]|--(prefix|branch|message|annotate|onto))$/.test(args[i].text)) i++ // the next word is its value
+    else if (!args[i].text.startsWith('-')) words.push(args[i])
+  }
+  const action = words.findIndex(w => /^(add|merge|split|pull|push)$/.test(w.text))
+  if (words[action]?.text !== 'push') return undefined
+  const [repo, spec] = words.slice(action + 1).slice(-2)
+  return [repo, spec && { ...spec, text: spec.text.includes(':') ? spec.text : spec.text.replace(/^\+?/, '$&HEAD:') }].filter(Boolean)
+}
+
 /**
  * Decision for one tool call: undefined (allow) or { decision, reason } plus, for the audit log,
  * rule, kind and where (directory of the repo). `info.seen` collects the checked git calls/writes.
@@ -607,7 +629,7 @@ export function check(input, config, info) {
   trackDirs(parsed.commands, cwd, { home: homedir() })
   const unclear = [...parsed.unclear]
   const verdicts = []
-  const hidden = [] // directories of non-git commands that mention git push/commit
+  const hidden = [] // { by, ctx }: commands that get git push/commit as an argument, and the repo they run in
 
   const ctxOf = (dir, g, assigns) => ({ ...gitContext(dir, g, assigns), configs: g.configs, env: gitEnv(assigns), config })
 
@@ -621,6 +643,11 @@ export function check(input, config, info) {
     }
     unclear.push(...g.unclear)
     if (g.sub === null || g.info) return
+    const pushed = g.sub === 'subtree' ? subtreePush(g.args) : undefined
+    if (pushed) { g.sub = 'push'; g.args = pushed }
+    if (g.sub === 'rebase') { for (const text of execTexts(g.args)) runShell(text, g, dir, assigns, depth); return }
+    // the command runs in other repos (submodules) or at other commits, so it cannot be checked like a typed one
+    if ((g.sub === 'submodule' || g.sub === 'bisect') && HIDDEN_GIT.test(textOf(g.args))) hidden.push({ by: `git ${g.sub}`, ctx: dir === null ? { dir: cwd, config } : ctxOf(dir, g, assigns) })
     if (g.sub !== 'push' && g.sub !== 'commit') {
       if (GIT_BUILTINS.has(g.sub)) return
       resolveAlias(g, dir, assigns, depth)
@@ -654,15 +681,7 @@ export function check(input, config, info) {
     const ctx = ctxOf(dir, g, assigns)
     const value = /^[\w.-]+$/.test(sub) ? git(ctx, ['config', '--get', `alias.${sub}`]) : undefined
     if (typeof value !== 'string' || !value.trim()) { unclear.push(`git ${sub} is not a git command and no alias of that name could be resolved`); return }
-    const rest = g.args.map(a => a.text).join(' ')
-    if (value.startsWith('!')) { // shell alias: runs in the top-level directory of the repo
-      const top = git(ctx, ['rev-parse', '--show-toplevel'])
-      const p = parseShell(`${value.slice(1)} ${rest}`, { home: homedir() })
-      unclear.push(...p.unclear)
-      trackDirs(p.commands, typeof top === 'string' && top ? top : dir, { home: homedir() })
-      processCommands(p.commands, depth + 1)
-      return
-    }
+    if (value.startsWith('!')) { runShell(`${value.slice(1)} ${textOf(g.args)}`, g, dir, assigns, depth); return }
     const p = parseShell(`git ${value}`, { home: homedir() })
     const only = p.commands.length === 1 && p.commands[0].name === 'git' ? p.commands[0] : null
     unclear.push(...p.unclear)
@@ -670,20 +689,28 @@ export function check(input, config, info) {
     handleGit([...only.argv, ...g.args], dir, assigns, depth + 1, g)
   }
 
+  /** Checks shell text that git itself starts (`!` alias, `rebase --exec`): it runs in the top-level directory of the repo. */
+  function runShell(text, g, dir, assigns, depth) {
+    const top = dir === null ? null : git(ctxOf(dir, g, assigns), ['rev-parse', '--show-toplevel'])
+    const p = parseShell(text, { home: homedir() })
+    unclear.push(...p.unclear)
+    trackDirs(p.commands, typeof top === 'string' && top ? top : dir, { home: homedir() })
+    processCommands(p.commands, depth + 1)
+  }
+
   function processCommands(commands, depth) {
     for (const cmd of commands) {
       if (cmd.name === 'git') { handleGit(cmd.argv, cmd.dir, cmd.assigns, depth, null); continue }
       if (TEXT_ONLY.has(cmd.name)) continue
-      const text = cmd.argv.map(w => w.text).join(' ')
-      if (HIDDEN_GIT.test(text)) hidden.push(cmd.dir ?? cwd)
+      if (HIDDEN_GIT.test(textOf(cmd.argv))) hidden.push({ by: 'a program other than git', ctx: { dir: cmd.dir ?? cwd, config } })
     }
   }
   processCommands(parsed.commands, 0)
 
-  for (const dir of hidden) {
-    const repo = repoInfo({ dir, config }, config)
-    const text = 'waechter: a program other than git gets "git ... push/commit" as an argument and may run it unseen'
-    const tags = { rule: 'verstecktes-git', kind: 'anderes Programm', where: { dir } }
+  for (const { by, ctx } of hidden) {
+    const repo = repoInfo(ctx, config)
+    const text = `waechter: ${by} gets "git ... push/commit" as an argument and may run it unseen`
+    const tags = { rule: 'verstecktes-git', kind: 'anderes Programm', where: ctx }
     if (repo?.isPublic) verdicts.push({ decision: 'deny', ...tags, reason: `${text}. Public repo, blocked. Call git directly.` })
     else verdicts.push({ decision: 'ask', ...tags, reason: `${text}. Run it anyway?` })
   }
