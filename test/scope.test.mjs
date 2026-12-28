@@ -165,6 +165,32 @@ test('push honours remote.<name>.mirror and remote.<name>.push of the target', (
   assert.match(run('git push', d, { ...cfg, blockForcePush: true })?.reason ?? '', /force push/)
 })
 
+test('push: remote.<name>.push also decides where a branch without a destination goes', () => {
+  const d = mk(PUBLIC)
+  g(d, 'config', 'remote.origin.push', 'refs/heads/main:refs/heads/old')
+  for (const cmd of ['git push origin main', 'git push origin refs/heads/main', 'git push origin gh-pages:x main']) assert.match(run(cmd, d)?.reason ?? '', /blocked list/, cmd)
+  for (const cmd of ['git push origin main:main', 'git push origin +main', 'git push origin HEAD', `git push ${PUBLIC} main`]) assert.equal(run(cmd, d), undefined, `${cmd}: git ignores the setting here`)
+  g(d, 'config', 'remote.origin.push', '+refs/heads/*:refs/heads/x/*')
+  assert.equal(run('git push origin main', d), undefined)
+  assert.match(run('git push origin main', d, { ...cfg, blockForcePush: true })?.reason ?? '', /force push/)
+  assert.match(run('git push origin main', d, { ...cfg, blockedBranches: ['x/main'] })?.reason ?? '', /blocked list/)
+  g(d, 'update-ref', 'refs/tags/v1', 'HEAD')
+  assert.equal(run('git push origin tag v1', d, { ...cfg, blockForcePush: true }), undefined, 'a tag is no branch')
+  // a rule for another branch: push.default decides
+  g(d, 'config', 'remote.origin.push', 'refs/heads/other:refs/heads/a')
+  g(d, 'config', 'push.default', 'upstream')
+  g(d, 'config', 'branch.main.merge', 'refs/heads/old')
+  assert.match(run('git push origin main', d)?.reason ?? '', /blocked list/)
+})
+test('push to a remote whose name contains a slash', () => {
+  const d = mk(PRIVATE)
+  g(d, 'remote', 'add', 'team/pub', PUBLIC)
+  assert.equal(decision('git push --all team/pub', d), 'deny')
+  assert.equal(run('git push --all', d), undefined)
+  g(d, 'config', 'remote.pushDefault', 'team/pub')
+  assert.equal(decision('git push --all', d), 'deny')
+})
+
 test('push: ":" and push.default=matching upload every branch both sides have, not just the current one', () => {
   const d = mk(PUBLIC)
   for (const cmd of ['git push origin :', 'git push origin +:', 'git push origin main :', 'git -c push.default=matching push']) {

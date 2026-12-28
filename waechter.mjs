@@ -297,10 +297,9 @@ function gitEnv(assigns) {
   return env
 }
 
-/** URLs a push to `remote` goes to (a remote can have several push URLs). */
+/** URLs a push to `remote` goes to (a remote can have several push URLs). Without a remote of that name it is a URL or path itself. */
 function pushUrls(ctx, remote) {
-  if (/[:/\\]/.test(remote)) return [remote] // a URL or path instead of a remote name
-  return (gitStr(ctx, ['remote', 'get-url', '--push', '--all', remote]) ?? '').split('\n')
+  return (gitStr(ctx, ['remote', 'get-url', '--push', '--all', remote]) ?? remote).split('\n')
 }
 
 /** Name of the checked-out branch, undefined when HEAD is detached. `ctx.head`: assume that this one is checked out, see headAfter(). */
@@ -458,29 +457,44 @@ function checkCommit(args, repo, config) {
     : { decision: 'ask', rule, reason: `${text}. Commit anyway?` }
 }
 
+/** Where the refspec `rule` (maybe with `*`) sends `ref`; undefined if it is about other refs. */
+function mapRef(rule, ref) {
+  const [head, tail] = rule.src.split('*')
+  if (tail === undefined) return rule.src === ref ? rule.dst : undefined
+  if (!ref.startsWith(head) || !ref.endsWith(tail) || ref.length < head.length + tail.length) return undefined
+  return rule.dst.replace('*', () => ref.slice(head.length, ref.length - tail.length))
+}
+
 /**
  * What the git config adds to the push: `remote.<name>.mirror` acts like --mirror. When the command names no refspec,
- * `remote.<name>.push` counts, then `push.default`. With push.default=upstream a branch goes to its `branch.<name>.merge`.
+ * `remote.<name>.push` counts, then `push.default`. A branch named without a destination goes where `remote.<name>.push`
+ * sends it, or with push.default=upstream to its `branch.<name>.merge`.
  */
 function applyRemoteSettings(ctx, push, target) {
   if (gitStr(ctx, ['config', '--type=bool', '--get', `remote.${target}.mirror`]) === 'true') push.mirror = true
-  const values = (gitStr(ctx, ['config', '--get-all', `remote.${target}.push`]) ?? '').split('\n').filter(Boolean)
+  const rules = (gitStr(ctx, ['config', '--get-all', `remote.${target}.push`]) ?? '').split('\n').filter(Boolean).map(parseRefspec)
   const empty = !push.refspecs.length && !push.tags
-  if (empty && values.length) {
-    push.refspecs = values.map(parseRefspec)
-    push.forceKinds.push(...push.refspecs.filter(s => s.force).map(s => '+' + s.src))
+  if (empty && rules.length) {
+    push.refspecs = rules
+    push.forceKinds.push(...rules.filter(s => s.force).map(s => '+' + s.src))
+    return // git ignores push.default then
   }
-  if (values.length) return // git ignores push.default then
   const mode = gitStr(ctx, ['config', '--get', 'push.default'])
-  if (mode === 'matching' && empty) push.refspecs = [parseRefspec(':')]
-  if (mode !== 'upstream' && mode !== 'tracking') return
-  const upstream = branch => gitStr(ctx, ['config', '--get', `branch.${branch}.merge`])
+  const upstream = branch => (mode === 'upstream' || mode === 'tracking' ? gitStr(ctx, ['config', '--get', `branch.${branch}.merge`]) : undefined)
   if (empty) {
     const branch = currentBranch(ctx)
     const dst = branch && upstream(branch)
-    if (dst) push.refspecs = [parseRefspec(`refs/heads/${branch}:${dst}`)]
+    if (mode === 'matching') push.refspecs = [parseRefspec(':')]
+    else if (dst) push.refspecs = [parseRefspec(`refs/heads/${branch}:${dst}`)]
   }
-  for (const s of push.refspecs) if (!s.raw.includes(':') && !s.force && !s.delete) s.dst = upstream(stripHeads(s.src)) || s.dst
+  for (const s of push.refspecs) {
+    if (s.raw.includes(':') || s.force || s.delete || /^(HEAD|@)$/.test(s.src)) continue // git takes these as they are
+    const branch = stripHeads(s.src)
+    const ref = branch.startsWith('refs/') ? branch : `refs/heads/${branch}`
+    const rule = rules.find(r => mapRef(r, ref) !== undefined)
+    if (rule?.force) push.forceKinds.push('+' + s.src)
+    s.dst = (rule ? mapRef(rule, ref) : upstream(branch)) || s.dst
+  }
 }
 
 /** Remotes whose commits need no second look: the push target, and remotes that are public themselves. */
