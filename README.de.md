@@ -111,11 +111,11 @@ Letzte 5 Fälle:
 …
 ```
 
-Der Bericht zeigt Summen je Entscheidung, Regel und Repo, eine kleine Textgrafik je Tag, die letzten 10 Fälle und Regeln, die besonders oft warnen (mindestens 5 Warnungen und ein Viertel aller Warnungen: Kandidaten für eine Ausnahme). Kaputte Zeilen werden übersprungen und gezählt. `--tage 0` nimmt alles. `--leeren` verschiebt das Protokoll (alle Generationen) nach `audit.jsonl….sicherung-<Zeit>`, statt es zu löschen. Über npm installiert geht auch `waechter report`.
+Der Bericht zeigt Summen je Entscheidung, Regel und Repo, eine kleine Textgrafik je Tag, die letzten 10 Fälle und Regeln, die besonders oft warnen (mindestens 5 Warnungen und ein Viertel aller Warnungen: Kandidaten für eine Ausnahme). Kaputte Zeilen werden übersprungen und gezählt. `--tage 0` nimmt alles. `--leeren` verschiebt das Protokoll (alle Generationen) nach `audit.jsonl….sicherung-<Zeit>`, statt es zu löschen.
 
 ## Installation
 
-Benötigt Node 18+ (`node` im `PATH`) und git.
+Benötigt Node 18+ (`node` im `PATH`) und git. Der Wächter ist nicht auf npm: Das Paket namens `waechter` dort ist ein anderes Projekt, den Hook also nicht mit `npx waechter` starten.
 
 ### Als Plugin
 
@@ -148,7 +148,7 @@ node commit-guard/waechter.mjs doctor   # prüft alles und macht einen Selbsttes
 - `waechter init --remove` (`--entfernen`) nimmt genau den eigenen Eintrag wieder heraus.
 - Einstellungsordner: `--target <ordner>` (`--ziel`), sonst `WAECHTER_CLAUDE_DIR`, sonst `CLAUDE_CONFIG_DIR`, sonst `~/.claude`. Konfiguration: `--config <datei>`, sonst der übliche Pfad (siehe unten). Der Pfad zum Wächter darf kein `"`, `$`, `` ` `` und (außer unter Windows) kein `\` enthalten, weil Claude Code den Hook über eine Shell startet. `--matcher` setzt den Matcher (Standard `Bash`; für die Schreibprüfung `Bash|Write|Edit|MultiEdit|NotebookEdit`).
 
-**`waechter doctor`** prüft Node-Version, git, ob die `settings.json` lesbar ist und den Hook für `Bash` enthält, ob der Skriptpfad existiert, und jedes Feld der Konfiguration (falsche Typen und ungültige Regexe sind Fehler, unbekannte Felder Warnungen). Er warnt, wenn das PowerShell-Werkzeug von Claude an sein kann, denn dessen Befehle werden nicht geprüft. Danach füttert er den Hook in einem temporären Repo mit zwei erfundenen Eingaben (ein harmloses `git status` muss durchgehen, ein Commit mit erfundenem Schlüssel in einem öffentlichen Repo muss geblockt werden). Jede Zeile ist ✓, ⚠ oder ✗, zu jedem Fehler gibt es einen Satz, wie man ihn behebt. Er sucht den Eintrag in `settings.json`, meldet beim Plugin also einen fehlenden Hook. Exit-Code 0 (alles gut) oder 1 (Probleme); `--json` für maschinenlesbare Ausgabe. doctor schreibt nichts außerhalb eines Temp-Ordners.
+**`waechter doctor`** prüft Node-Version, git, ob die `settings.json` lesbar ist und den Hook für `Bash` enthält, ob der Skriptpfad existiert, und jedes Feld der Konfiguration (falsche Typen und ungültige Regexe sind Fehler, unbekannte Felder Warnungen). Er warnt, wenn das PowerShell-Werkzeug von Claude an sein kann, denn dessen Befehle werden nicht geprüft. Danach füttert er den Hook in einem temporären Repo mit zwei erfundenen Eingaben (ein harmloses `git status` muss durchgehen, ein Commit mit erfundenem Schlüssel in einem öffentlichen Repo muss geblockt werden). Jede Zeile ist ✓, ⚠ oder ✗, zu jedem Fehler gibt es einen Satz, wie man ihn behebt. Mit dem Plugin braucht es keinen Eintrag in `settings.json`: `doctor` erkennt, dass das Plugin an ist, und testet die installierte Kopie. Ist beides da, warnt er. Exit-Code 0 (alles gut) oder 1 (Probleme); `--json` für maschinenlesbare Ausgabe. doctor schreibt nichts außerhalb eines Temp-Ordners.
 
 Ohne Unterbefehl ist `waechter.mjs` der Hook und liest den Werkzeugaufruf von stdin.
 

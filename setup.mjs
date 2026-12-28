@@ -33,12 +33,13 @@ export function hookCommand(scriptPath, platform = process.platform) {
   return `node "${scriptPath}"`
 }
 
-// One node call of a file named waechter.mjs (quoted or not), or the bare `waechter` binary.
+// One node call of a file named waechter.mjs (quoted or not), or the bare `waechter` binary. Not `npx waechter`: this project
+// is not on npm, the package of that name there is somebody else's.
 const NODE = String.raw`(?:"[^"]*[/\\]node(?:\.exe)?"|(?:\S*[/\\])?node(?:\.exe)?)`
 const SCRIPT = String.raw`(?:"(?:[^"]*[/\\])?waechter\.mjs"|'(?:[^']*[/\\])?waechter\.mjs'|(?:[^\s"'|&;<>()]*[/\\])?waechter\.mjs)`
-const OWN_HOOK = new RegExp(String.raw`^\s*(?:${NODE}\s+${SCRIPT}|(?:npx\s+)?(?:[^\s"'|&;<>()]*[/\\])?waechter)\s*$`)
+const OWN_HOOK = new RegExp(String.raw`^\s*(?:${NODE}\s+${SCRIPT}|(?:[^\s"'|&;<>()]*[/\\])?waechter)\s*$`)
 
-/** True for a hook entry that is exactly a waechter call (`node ".../waechter.mjs"`, `npx waechter`). */
+/** True for a hook entry that is exactly a waechter call (`node ".../waechter.mjs"`, `waechter`). */
 export function isWaechterHook(hook) {
   if (!isObject(hook) || typeof hook.command !== 'string') return false
   return OWN_HOOK.test(hook.command)

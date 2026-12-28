@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, statSync, symlinkSync, lstatSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, copyFileSync, statSync, symlinkSync, lstatSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { join, dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { doctor, formatDoctor, parseArgs, claudeDir, configPath, scriptFromCommand, selfTest, STARTER_CONFIG } from '../cli.mjs'
 import { hookCommand } from '../setup.mjs'
@@ -214,6 +214,37 @@ test('doctor finds a missing settings file and a missing hook', () => {
   const { ziel, cfg } = installed()
   writeFileSync(join(ziel, 'settings.json'), JSON.stringify(FOREIGN))
   assert.equal(status(doctor({ ziel, config: cfg }), 'hook'), 'fail')
+})
+
+test('doctor knows the plugin: no entry in settings.json is needed then, and the installed copy gets the self-test', () => {
+  const { dir, ziel, cfg } = installed()
+  const settings = join(ziel, 'settings.json')
+  const both = JSON.parse(readFileSync(settings, 'utf8'))
+  writeFileSync(settings, JSON.stringify({ enabledPlugins: { 'waechter@waechter': true } }))
+  const withoutList = doctor({ ziel, config: cfg })
+  assert.equal(status(withoutList, 'hook'), 'ok')
+  assert.match(withoutList.find(c => c.name === 'selftest').message, /this copy/, 'without Claude Code\'s list the path is unknown')
+
+  // Claude Code's list as version 2.1 writes it, with a copy that lets everything pass
+  const copy = join(dir, 'cache', '0.2.1')
+  mkdirSync(copy, { recursive: true }); mkdirSync(join(ziel, 'plugins'))
+  writeFileSync(join(copy, 'waechter.mjs'), '')
+  writeFileSync(join(ziel, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'waechter@waechter': [{ scope: 'user', installPath: copy, version: '0.2.1' }] } }))
+  const broken = doctor({ ziel, config: cfg }).find(c => c.name === 'selftest')
+  assert.equal(broken.status, 'fail')
+  assert.match(broken.message, /the installed plugin/)
+  const source = dirname(SCRIPT)
+  for (const f of readdirSync(source).filter(f => f.endsWith('.mjs'))) copyFileSync(join(source, f), join(copy, f))
+  const fine = run(['doctor', '--target', ziel], temp(), { WAECHTER_CONFIG: cfg })
+  assert.equal(fine.code, 0, fine.out)
+  assert.match(fine.out, /✓ the plugin waechter@waechter is switched on.*\n✓ self-test of the installed plugin: /)
+
+  writeFileSync(settings, JSON.stringify({ ...both, enabledPlugins: { 'waechter@waechter': true } }))
+  assert.equal(status(doctor({ ziel, config: cfg }), 'twice'), 'warn')
+  for (const enabledPlugins of [{ 'waechter@waechter': false }, { 'waechter@somewhere-else': true }, null]) {
+    writeFileSync(settings, JSON.stringify({ enabledPlugins }))
+    assert.equal(status(doctor({ ziel, config: cfg }), 'hook'), 'fail', JSON.stringify(enabledPlugins))
+  }
 })
 
 test('doctor finds broken settings JSON', () => {

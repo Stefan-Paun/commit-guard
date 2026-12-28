@@ -25,10 +25,10 @@ test('hookCommand quotes the path and rejects quotes in it', () => {
 })
 
 test('isWaechterHook recognises the usual forms and nothing else', () => {
-  for (const command of [CMD, 'node $HOME/path/to/waechter/waechter.mjs', 'node "C:\\tools\\waechter\\waechter.mjs"', 'npx waechter', '/usr/local/bin/waechter']) {
+  for (const command of [CMD, 'node $HOME/path/to/waechter/waechter.mjs', 'node "C:\\tools\\waechter\\waechter.mjs"', '/usr/local/bin/waechter', 'waechter']) {
     assert.ok(isWaechterHook({ type: 'command', command }), command)
   }
-  for (const command of ['node other.mjs', 'echo waechter-ish', 'node /x/waechter-old/run.mjs', 'waechter report', 'node /x/not-waechter.mjs',
+  for (const command of ['npx waechter' /* another project on npm */, 'node other.mjs', 'echo waechter-ish', 'node /x/waechter-old/run.mjs', 'waechter report', 'node /x/not-waechter.mjs',
     'node /x/run-waechter.mjs --wrap', 'echo waechter', 'node a.mjs && node /w/waechter.mjs', 'node /x/waechter.mjs; rm -rf x']) {
     assert.ok(!isWaechterHook({ type: 'command', command }), command)
   }

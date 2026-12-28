@@ -204,6 +204,18 @@ export function scriptFromCommand(command) {
   return isAbsolute(p) ? p : null
 }
 
+/** Id of the plugin as in `/plugin install`. Another marketplace can have a plugin called waechter too, so the whole id counts. */
+export const PLUGIN = 'waechter@waechter'
+
+/** waechter.mjs of the installed plugin, looked up in Claude Code's own list; null if it is not there (the format of that list is not documented). */
+function pluginScript(dir) {
+  try {
+    const [entry] = JSON.parse(readText(join(dir, 'plugins', 'installed_plugins.json'))).plugins[PLUGIN]
+    const script = join(entry.installPath, 'waechter.mjs')
+    return existsSync(script) ? script : null
+  } catch { return null }
+}
+
 function gitWorks(gitCmd) {
   try {
     return execFileSync(gitCmd, ['--version'], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
@@ -302,10 +314,17 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
   }
 
   let script = null
+  let which = 'the installed hook'
   if (settings) {
     const hooks = findWaechterHooks(settings)
     const forBash = hooks.filter(h => matcherCovers(h.matcher, 'Bash'))
-    if (!hooks.length) add('hook', 'fail', 'no waechter entry in hooks.PreToolUse', `Run: ${SELF} init (not needed with the plugin).`)
+    const plugin = settings.enabledPlugins?.[PLUGIN] === true
+    if (plugin && hooks.length) add('twice', 'warn', `installed twice, as the plugin ${PLUGIN} and in hooks.PreToolUse: every command is checked twice`, `Keep one of them; to take the entry out, run: ${SELF} init --remove`)
+    if (plugin && !hooks.length) {
+      add('hook', 'ok', `the plugin ${PLUGIN} is switched on (its hook covers Bash and file writes)`)
+      script = pluginScript(dirname(settingsPath))
+      which = 'the installed plugin'
+    } else if (!hooks.length) add('hook', 'fail', `no waechter entry in hooks.PreToolUse, and the plugin ${PLUGIN} is not switched on`, `Install the plugin (README, Install), or run: ${SELF} init`)
     else if (!forBash.length) add('hook', 'fail', `waechter is installed with matcher "${hooks[0].matcher}", which does not cover Bash`, `Set the matcher to "Bash", or run: ${SELF} init --remove, then: ${SELF} init`)
     else {
       add('hook', 'ok', `hook installed: ${forBash[0].command}`)
@@ -346,7 +365,7 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
   } else {
     const target = script ?? OWN_SCRIPT
     const problem = selfTest(target, gitCmd)
-    const which = script ? 'the installed hook' : 'this copy of waechter'
+    if (!script) which = 'this copy of waechter'
     if (problem) add('selftest', 'fail', `self-test of ${which} failed: ${problem}`, 'Update waechter, check the path in settings.json, and run the hook by hand to see the error.')
     else add('selftest', 'ok', `self-test of ${which}: harmless command passes, commit with a made-up key in a public repo is denied`)
   }

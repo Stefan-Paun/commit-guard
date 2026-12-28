@@ -155,11 +155,11 @@ Letzte 5 Fälle:
 …
 ```
 
-The report shows sums per decision, rule and repo, a small text chart per day, the last 10 cases and rules that warn especially often (at least 5 warnings and a quarter of all warnings: candidates for an exception). Broken lines are skipped and counted. `--days 0` covers everything. `--clear` moves the log (all generations) to `audit.jsonl….sicherung-<time>` instead of deleting it. Installed via npm, `waechter report` works the same.
+The report shows sums per decision, rule and repo, a small text chart per day, the last 10 cases and rules that warn especially often (at least 5 warnings and a quarter of all warnings: candidates for an exception). Broken lines are skipped and counted. `--days 0` covers everything. `--clear` moves the log (all generations) to `audit.jsonl….sicherung-<time>` instead of deleting it.
 
 ## Install
 
-Requires Node 18+ (`node` on your `PATH`) and git.
+Requires Node 18+ (`node` on your `PATH`) and git. waechter is not on npm: the package called `waechter` there is a different project, so do not start the hook with `npx waechter`.
 
 ### As a plugin
 
@@ -192,7 +192,7 @@ node commit-guard/waechter.mjs doctor   # checks everything and runs a self-test
 - `waechter init --remove` takes exactly its own entry out again.
 - Settings folder: `--target <dir>`, else `WAECHTER_CLAUDE_DIR`, else `CLAUDE_CONFIG_DIR`, else `~/.claude`. Config file: `--config <file>`, else the usual config path (see below). The path to waechter must not contain `"`, `$`, `` ` `` or (outside Windows) `\`, because Claude Code runs the hook through a shell. `--matcher` sets the hook matcher (default `Bash`; for the write check use `Bash|Write|Edit|MultiEdit|NotebookEdit`).
 
-**`waechter doctor`** checks the Node.js version, git, that `settings.json` is readable and contains the hook for `Bash`, that the script path exists, and every config field (wrong types and invalid regexes are errors, unknown fields are warnings). It warns if Claude's PowerShell tool may be on, because its commands are not checked. Then it feeds the hook two made-up inputs in a temporary repo (a harmless `git status` must pass, a commit with a made-up key in a public repo must be denied). Each line is ✓, ⚠ or ✗, failed checks come with one sentence on how to fix them. It looks for the `settings.json` entry, so it reports a missing hook if you use the plugin. Exit code 0 (fine) or 1 (problems); `--json` for machine-readable output. doctor writes nothing outside a temporary folder.
+**`waechter doctor`** checks the Node.js version, git, that `settings.json` is readable and contains the hook for `Bash`, that the script path exists, and every config field (wrong types and invalid regexes are errors, unknown fields are warnings). It warns if Claude's PowerShell tool may be on, because its commands are not checked. Then it feeds the hook two made-up inputs in a temporary repo (a harmless `git status` must pass, a commit with a made-up key in a public repo must be denied). Each line is ✓, ⚠ or ✗, failed checks come with one sentence on how to fix them. With the plugin no entry in `settings.json` is needed: `doctor` sees that the plugin is switched on and tests the installed copy. If both are there, it warns. Exit code 0 (fine) or 1 (problems); `--json` for machine-readable output. doctor writes nothing outside a temporary folder.
 
 Without a subcommand, `waechter.mjs` is the hook and reads the tool call from stdin.
 
