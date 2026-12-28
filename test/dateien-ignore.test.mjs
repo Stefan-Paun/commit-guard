@@ -164,6 +164,10 @@ test('Symlink wird zur Datei: zählt als Änderung der Ignore-Datei und als sens
   for (const n of ['.waechter-ignore', 'server.pem']) { rmSync(join(r.dir, n)); r.put(n, 'nur Text\n'); r.g('add', '-f', n) }
   assert.match(check(bash(r.dir), cfg)?.reason ?? '', /ignore list changed/)
   assert.match(check(bash(r.dir), sens)?.reason ?? '', /Sensitive file: server\.pem/)
+  // git committet das Ziel eines Links als Text, auch wenn es die Datei dahinter nicht gibt
+  const s = repo(PUB, [], { commit: [['a.txt', 'x']] })
+  symlinkSync('src', join(s.dir, '.waechter-ignore'))
+  assert.match(lauf('git add -A && git commit -m x', s.dir)?.reason ?? '', /ignore list may change/)
 })
 
 test('hinzugefügte Zeile "++ b/<erlaubt>" schaltet den Dateinamen nicht um', () => {

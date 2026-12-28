@@ -2,7 +2,7 @@
 // waechter: Claude Code PreToolUse hook that checks `git commit` and `git push`
 // for secrets, private identifiers and risky branches. No dependencies.
 import { execFileSync } from 'node:child_process'
-import { readFileSync, existsSync, realpathSync } from 'node:fs'
+import { readFileSync, existsSync, lstatSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, dirname, resolve, relative, basename, isAbsolute, sep } from 'node:path'
 import { parseShell, trackDirs } from './shell.mjs'
@@ -437,12 +437,11 @@ const pathsFromFile = args => args.some(a => /^--pathspec-fr[a-z-]*(=|$)/.test(a
 
 /** Is the ignore file in the working tree another one than `committed` (its text in HEAD)? A `git add` would then stage it. */
 function ignoreFileEdited(ctx, committed) {
+  const top = gitStr(ctx, ['rev-parse', '--show-toplevel'])
+  const file = top && join(top, IGNORE_FILE)
+  if (!file || !lstatSync(file, { throwIfNoEntry: false })) return false
   const plain = text => text.replace(/\r\n/g, '\n').trim()
-  try {
-    return plain(readFileSync(join(gitStr(ctx, ['rev-parse', '--show-toplevel']), IGNORE_FILE), 'utf8')) !== plain(committed)
-  } catch {
-    return false // there is none
-  }
+  try { return plain(readFileSync(file, 'utf8')) !== plain(committed) } catch { return true } // a link to nowhere, no permission: ask
 }
 
 /** `earlier`: what the rest of the command does to the ignore file before this commit: { stages, namesIgnoreFile }. */
