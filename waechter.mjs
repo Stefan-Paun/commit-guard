@@ -254,8 +254,8 @@ const tooBig = config => ({ decision: 'ask', rule: 'diff-zu-gross', reason: `wae
 
 // Environment variables from `VAR=x git ...` that change what git would do.
 const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL'])
-// Variables that make git read other settings than waechter does. GIT_CONFIG_NOSYSTEM only leaves some out.
-const SETTINGS_ENV = /^(GIT_CONFIG_(?!NOSYSTEM)\w+|GIT_COMMON_DIR|HOME|XDG_CONFIG_HOME)=/
+// Variables that give git other settings than waechter reads, or other files for the same path. GIT_CONFIG_NOSYSTEM only leaves settings out.
+const SETTINGS_ENV = /^(GIT_CONFIG_(?!NOSYSTEM)\w+|GIT_COMMON_DIR|GIT_ICASE_PATHSPECS|HOME|XDG_CONFIG_HOME)=/
 // `include.path` and `includeIf.<condition>.path`: settings in another file
 const INCLUDE = /^include(if\..*)?\.path=/is
 
@@ -661,7 +661,8 @@ function checkPush(args, ctxIn, config) {
       if (own.length)
         return { decision: 'deny', rule: 'push-identitaet', reason: `${taggers(own)}. Make the tag again with the right address first, as its own command: git tag -f -a <tag> "<tag>^{}"` }
       // `ctx.newTags`: where earlier steps of this command make annotated tags. They get the committer address of that moment.
-      if ((push.tags || push.followTags) && ctx.newTags.some(c => !emailOk(gitStr(c, ['var', 'GIT_COMMITTER_IDENT']) ?? '', config)))
+      const isTag = s => gitStr(ctx, ['show-ref', '--verify', '--quiet', `refs/tags/${s.replace(/^(refs\/)?tags\//, '')}`]) !== undefined
+      if (ctx.newTags.some(c => !emailOk(gitStr(c, ['var', 'GIT_COMMITTER_IDENT']) ?? '', config)) && (push.tags || push.followTags || sources.some(isTag)))
         return { decision: 'deny', rule: 'push-identitaet', reason: `waechter: the address of the tag that this command makes does not match ${config.requiredEmailPattern}.` }
 
       if (bad.length)
@@ -690,7 +691,7 @@ function blindSpot(ctx, sub, createsRepo) {
   const index = sub === 'commit' ? ctx.env.GIT_INDEX_FILE : undefined
   const missing = [ctx.dir, ctx.gitDir, ctx.workTree, index].find(p => p !== undefined && !existsSync(p)) // made by the same command, or a typo
   if (missing !== undefined) return notYet(missing)
-  if (!canEnter(ctx.dir)) return `${ctx.dir} cannot be entered, so git ${sub} would run in another folder`
+  if (!canEnter(ctx.dir)) return `${ctx.dir} cannot be entered, so it is unknown where git ${sub} would run`
   if (gitStr(ctx, ['rev-parse', '--git-dir']) !== undefined) return undefined
   if (createsRepo) return notYet(`a repository in ${ctx.dir}`)
   if (ctx.gitDir || repoAbove(ctx.dir)) return `git cannot read the repository in ${ctx.dir} (damaged, or owned by somebody else: see safe.directory), so git ${sub} there cannot be checked`
@@ -840,6 +841,7 @@ export function check(input, config, info) {
       g.dirs = [...inherit.dirs, ...g.dirs]
       g.configs = [...inherit.configs, ...g.configs]
       g.configEnv = [...inherit.configEnv, ...g.configEnv]
+      g.icase ??= inherit.icase
       g.gitDir ??= inherit.gitDir
       g.workTree ??= inherit.workTree
     }
@@ -859,8 +861,9 @@ export function check(input, config, info) {
       ...assigns.filter(a => SETTINGS_ENV.test(a)),
       ...g.configEnv.filter(c => SAFE_CONFIG.test(c)),
       ...[...settings, ...g.configs].filter(c => INCLUDE.test(c)),
+      ...(g.icase ? ['--icase-pathspecs'] : []),
     ].map(s => s.split('=')[0])
-    if (unread.length) unclear.push(`git ${g.sub} takes settings from a place that waechter does not read (${[...new Set(unread)].join(', ')})`)
+    if (unread.length) unclear.push(`git ${g.sub} depends on settings that waechter does not follow (${[...new Set(unread)].join(', ')})`)
     info?.seen?.push({ kind: `git ${g.sub}`, where: ctx })
     const states = statesOf(ctx)
     const found = []

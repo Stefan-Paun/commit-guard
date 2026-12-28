@@ -527,6 +527,12 @@ test('commit/push with settings from a variable or another file is unclear: they
     assert.equal(run(cmd, d), undefined, cmd)
 })
 
+test('commit with paths that ignore upper and lower case is unclear: waechter would look at other files', () => {
+  const d = editedKey()
+  assert.equal(decision('git commit -m x src/a.js', d), 'deny')
+  for (const cmd of ['git --icase-pathspecs commit -m x SRC/A.JS', 'GIT_ICASE_PATHSPECS=1 git commit -m x SRC/A.JS']) assert.match(run(cmd, d)?.reason ?? '', /cannot read this command safely.*icase/i, cmd)
+})
+
 test('push after git switch/checkout in the same command: the new branch counts too', () => {
   const d = mk(PUBLIC)
   const other = mk(PRIVATE)
@@ -569,8 +575,10 @@ test('push after git switch/checkout: addresses and remote of the new branch', (
 test('push --tags after git tag -a in the same command: the new tag will carry the committer address', () => {
   const d = mk(PUBLIC)
   const other = mk(PRIVATE)
-  assert.equal(run('git tag -a v1 -m x && git push --tags', d), undefined)
+  tag(d, 'good', 't@users.noreply.github.com')
+  for (const cmd of ['git tag -a v1 -m x && git push --tags', 'git tag -fam x good && git push -f origin good']) assert.equal(run(cmd, d), undefined, cmd)
   assert.equal(decision('git config user.email bad@example.test; git tag -a v1 -m x; git push --tags', d), 'deny')
+  assert.equal(decision('git config user.email bad@example.test; git tag -fam x good; git push -f origin good', d), 'deny', 'made anew before it goes out')
   g(d, 'config', 'user.email', 'bad@example.test')
   for (const cmd of ['git tag -a v1 -m x && git push --tags', 'git tag -s v1 -m x && git push --follow-tags origin main', 'git tag -m x v1; git push --tags', 'git tag -fam x v1 HEAD; git push --tags', 'git tag --annotate --message=x v1; git push --tags'])
     assert.match(run(cmd, d)?.reason ?? '', /tag that this command makes.*does not match/, cmd)

@@ -12,8 +12,8 @@ const INFO_FLAGS = new Set(['--version', '-v', '--help', '-h'])
 /**
  * Splits `git [global options] <subcommand> <args...>`.
  * @param {{text:string,dyn:boolean}[]} argv words, argv[0] is the git program
- * @returns {{dirs:string[], gitDir?:string, workTree?:string, configs:string[], configEnv:string[], sub:string|null, args:object[], unclear:string[]}}
- * `configs`: `key=value` of -c; `configEnv`: `key=VARIABLE` of --config-env
+ * @returns {{dirs:string[], gitDir?:string, workTree?:string, configs:string[], configEnv:string[], icase?:boolean, sub:string|null, args:object[], unclear:string[]}}
+ * `configs`: `key=value` of -c; `configEnv`: `key=VARIABLE` of --config-env; `icase`: --icase-pathspecs
  */
 export function parseGit(argv) {
   const r = { dirs: [], configs: [], configEnv: [], sub: null, args: [], unclear: [] }
@@ -27,7 +27,7 @@ export function parseGit(argv) {
     const name = eq > 0 ? t.slice(0, eq) : t
     const inline = eq > 0 ? t.slice(eq + 1) : undefined
     if (INFO_FLAGS.has(t)) { r.info = true; i++; continue }
-    if (GLOBAL_FLAGS.has(name)) { i++; continue }
+    if (GLOBAL_FLAGS.has(name)) { if (name === '--icase-pathspecs') r.icase = true; i++; continue }
     if (GLOBAL_WITH_ARG.has(name)) {
       let val = inline
       if (val === undefined) { const next = argv[i + 1]; if (!next) { r.unclear.push(`git ${name} without value`); break } dynCheck(next); val = next.text; i++ }
