@@ -601,6 +601,32 @@ function makesAnnotatedTag(args, signs) {
     (signs && options.length < args.length && options.every(t => /^(-f|--force)$/.test(t)))
 }
 
+/**
+ * Verdict on the tagger addresses of the tags that go out; undefined if they match or there are none.
+ * `ctx.newTags`: where earlier steps of the same command make annotated tags. These get the committer address of that moment.
+ */
+function checkTags(ctx, config, sources, push) {
+  const verdict = (decision, reason, rule = 'push-identitaet') => ({ decision, rule, reason: `waechter: ${reason}` })
+  const named = sources.map(s => badTagger(ctx, config, s)).filter(Boolean)
+  const added = addedTags(ctx, config, sources, push)
+  if (added === undefined) return verdict('ask', 'could not read the tags to push, so their addresses are unchecked. Really push?', 'push-unlesbar')
+
+  // Somebody else's tag (fetched from a fork's upstream or a colleague) is known by its name, unless the config lists the address as private.
+  const me = named.length || added.length ? gitStr(ctx, ['var', 'GIT_COMMITTER_IDENT'])?.replace(/ ?<.*/s, '') : undefined
+  const isOwn = t => me === undefined || t.name === me || rx(config.privateEmailPatterns).some(r => r.test(t.email))
+  const mismatch = tags => `tagger address of ${listed([...new Set(tags.map(t => `${t.ref.replace(/^refs\/tags\//, '')} (${t.email})`))])} does not match ${config.requiredEmailPattern}`
+  const own = named.filter(isOwn)
+  if (own.length) return verdict('deny', `${mismatch(own)}. Make the tag again with the right address first, as its own command: git tag -f -a <tag> "<tag>^{}"`)
+
+  const isTag = s => gitStr(ctx, ['show-ref', '--verify', '--quiet', `refs/tags/${s.replace(/^(refs\/)?tags\//, '')}`]) !== undefined
+  if (ctx.newTags.some(c => !emailOk(gitStr(c, ['var', 'GIT_COMMITTER_IDENT']) ?? '', config)) && (push.tags || push.followTags || sources.some(isTag)))
+    return verdict('deny', `the address of the tag that this command makes does not match ${config.requiredEmailPattern}.`)
+
+  // Which tags the remote already has is not recorded anywhere here, so added ones only ask, and only about your own.
+  const maybe = [...named, ...added.filter(isOwn)]
+  if (maybe.length) return verdict('ask', `${mismatch(maybe)}; the remote may have it already, or somebody else made it. Really push?`)
+}
+
 /** Remotes whose commits need no second look: the push target, and remotes that are public themselves. */
 function settledRemotes(ctx, config, target) {
   const isPublic = name => (gitStr(ctx, ['remote', 'get-url', '--all', name]) ?? '').split('\n')
@@ -656,27 +682,11 @@ function checkPush(args, ctxIn, config) {
       if (local.length)
         return { decision: 'deny', rule: 'push-identitaet', reason: `waechter: new commits carry ${local.join(', ')} instead of an address matching ${config.requiredEmailPattern}.` }
 
-      const named = sources.map(s => badTagger(ctx, config, s)).filter(Boolean)
-      const added = addedTags(ctx, config, sources, push)
-      if (added === undefined) return unreadable
-      // Somebody else's tag (fetched from a fork's upstream or a colleague) is known by its name, unless the config lists the address as private.
-      const me = named.length || added.length ? gitStr(ctx, ['var', 'GIT_COMMITTER_IDENT'])?.replace(/ ?<.*/s, '') : undefined
-      const isOwn = t => me === undefined || t.name === me || rx(config.privateEmailPatterns).some(r => r.test(t.email))
-      const taggers = tags => `waechter: tagger address of ${listed([...new Set(tags.map(t => `${t.ref.replace(/^refs\/tags\//, '')} (${t.email})`))])} does not match ${config.requiredEmailPattern}`
-      const own = named.filter(isOwn)
-      if (own.length)
-        return { decision: 'deny', rule: 'push-identitaet', reason: `${taggers(own)}. Make the tag again with the right address first, as its own command: git tag -f -a <tag> "<tag>^{}"` }
-      // `ctx.newTags`: where earlier steps of this command make annotated tags. They get the committer address of that moment.
-      const isTag = s => gitStr(ctx, ['show-ref', '--verify', '--quiet', `refs/tags/${s.replace(/^(refs\/)?tags\//, '')}`]) !== undefined
-      if (ctx.newTags.some(c => !emailOk(gitStr(c, ['var', 'GIT_COMMITTER_IDENT']) ?? '', config)) && (push.tags || push.followTags || sources.some(isTag)))
-        return { decision: 'deny', rule: 'push-identitaet', reason: `waechter: the address of the tag that this command makes does not match ${config.requiredEmailPattern}.` }
-
+      const tags = checkTags(ctx, config, sources, push)
+      if (tags?.decision === 'deny') return tags
       if (bad.length)
         return { decision: 'ask', rule: 'push-identitaet', reason: `waechter: commits that are new for the push target, but already on another remote, carry ${listed(bad)} instead of an address matching ${config.requiredEmailPattern}. Really push?` }
-      // Which tags the remote already has is not recorded anywhere here, so added ones only ask, and only about your own.
-      const maybe = [...named, ...added.filter(isOwn)]
-      if (maybe.length)
-        return { decision: 'ask', rule: 'push-identitaet', reason: `${taggers(maybe)}; the remote may have it already, or somebody else made it. Really push?` }
+      if (tags) return tags
     }
   }
   if (repo.alwaysAsk) return { decision: 'ask', rule: 'immer-fragen', reason: 'waechter: this remote is on the always-ask list. Really push?' }

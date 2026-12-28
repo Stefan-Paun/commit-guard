@@ -304,6 +304,8 @@ test('push: --tags and --follow-tags ask about own tags that do not match, the r
   tag(d, 'in', 'private@example.test')
   g(d, 'tag', '-a', '-f', '-m', 'in', 'in', 'in')
   assert.equal(decision('git push --tags', d), 'ask', 'a tag inside a tag')
+  writeFileSync(join(d, '.git', 'refs', 'tags', 'broken'), 'd'.repeat(40) + '\n')
+  assert.match(run('git push --tags', d)?.reason ?? '', /could not read the (commits|tags)/, 'a tag that points nowhere')
 })
 test('push: tags that somebody else made', () => {
   const d = mk(PUBLIC)
