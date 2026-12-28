@@ -333,6 +333,19 @@ test('xargs git push/commit is unclear, because the words from its input are unk
     assert.equal(run(cmd, d), undefined, cmd)
 })
 
+// ---- what earlier commands of the same line change
+test('export holds for later git calls of the same shell, like VAR=x in front of them', () => {
+  const d = mk(PUBLIC)
+  const bad = 'GIT_AUTHOR_EMAIL=bad@example.test'
+  g(d, 'config', 'alias.ci', '!git commit')
+  for (const cmd of [`export ${bad} && git commit -m x`, 'export A=1 GIT_COMMITTER_EMAIL=bad@example.test; ls; git commit -m x', `export ${bad}; (git commit -m x)`, `export ${bad}; bash -c 'git commit -m x'`,
+    `bash -c 'export ${bad}; git commit -m x'`, `declare -x ${bad}; git commit -m x`, `${bad}; export GIT_AUTHOR_EMAIL; git commit -m x`, `export ${bad}; git ci -m x`, `${bad} git ci -m x`])
+    assert.match(run(cmd, d)?.reason ?? '', /does not match/, cmd)
+  assert.match(run(`export GIT_DIR='${join(d, '.git')}'; git push origin old`, mk(PRIVATE))?.reason ?? '', /blocked list/)
+  for (const cmd of [`(export ${bad}); git commit -m x`, `bash -c 'export ${bad}'; git commit -m x`, `git commit -m x; export ${bad}`, `export ${bad}; GIT_AUTHOR_EMAIL=t@users.noreply.github.com git commit -m x`, 'export FOO=1 && git commit -m x'])
+    assert.equal(run(cmd, d), undefined, cmd)
+})
+
 // ---- git push/commit inside the arguments of something else
 test('paths and addresses that contain git and push/commit are no hidden git call', () => {
   const d = mk(PUBLIC)

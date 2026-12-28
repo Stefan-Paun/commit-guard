@@ -711,12 +711,17 @@ export function check(input, config, info) {
     const p = parseCommands(text)
     unclear.push(...p.unclear)
     trackDirs(p.commands, typeof top === 'string' && top ? top : dir, { home: homedir() })
-    processCommands(p.commands, depth + 1)
+    processCommands(p.commands, depth + 1, assigns)
   }
 
-  function processCommands(commands, depth) {
+  /** `outer`: assignments that hold for all of these commands, because the alias or `--exec` was started with them. */
+  function processCommands(commands, depth, outer = []) {
+    const exported = [] // { scope, text }: `export VAR=x` holds for later commands of the same (sub)shell
     for (const cmd of commands) {
-      if (cmd.name === 'git') { handleGit(cmd.xargs ? [...cmd.argv, XARGS_INPUT, XARGS_INPUT] : cmd.argv, cmd.dir, cmd.assigns, depth, null); continue }
+      const assigns = [...outer, ...exported.filter(e => e.scope.every((v, k) => cmd.scope[k] === v)).map(e => e.text), ...cmd.assigns]
+      if (cmd.name === 'git') { handleGit(cmd.xargs ? [...cmd.argv, XARGS_INPUT, XARGS_INPUT] : cmd.argv, cmd.dir, assigns, depth, null); continue }
+      if (/^(export|declare|typeset)$/.test(cmd.name)) // `export VAR` without a value: unknown, so take the text $VAR, which matches no rule
+        exported.push(...cmd.argv.slice(1).map(w => ({ scope: cmd.scope, text: w.text.includes('=') ? w.text : `${w.text}=$${w.text}` })))
       if (TEXT_ONLY.has(cmd.name)) continue
       if (HIDDEN_GIT.test(textOf(cmd.argv))) hidden.push({ by: 'a program other than git', ctx: { dir: cmd.dir ?? cwd, config } })
     }
