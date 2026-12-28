@@ -746,10 +746,11 @@ export function check(input, config, info) {
     if (g.sub === 'push') {
       const pa = parsePushArgs(g.args)
       unclear.push(...pa.unclear, ...bracesUnclear(g.args.map(a => a.text)))
-      const takesHead = pa.refspecs.length ? pa.refspecs.some(s => refNames(s).includes('HEAD')) : !pa.tags
-      for (const head of possibleHeads(ctx)) {
-        if (!head?.unknown) found.push(...states.map(state => checkPush(g.args, { ...state, head }, config)))
-        else if (takesHead) unclear.push('the current branch is unknown after a git switch/checkout with a variable')
+      // the current branch decides what is pushed, and without a named remote also where to
+      const usesHead = pa.remote === null || (pa.refspecs.length ? pa.refspecs.some(s => refNames(s).includes('HEAD')) : !pa.tags)
+      for (const head of usesHead ? possibleHeads(ctx) : [undefined]) {
+        if (head?.unknown) unclear.push('the current branch is unknown after a git switch/checkout with a variable')
+        else found.push(...states.map(state => checkPush(g.args, { ...state, head }, config)))
       }
     } else {
       const ca = parseCommitArgs(g.args)
