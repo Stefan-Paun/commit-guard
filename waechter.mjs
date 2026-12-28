@@ -746,6 +746,8 @@ export function check(input, config, info) {
     if (g.sub === 'push') {
       const pa = parsePushArgs(g.args)
       unclear.push(...pa.unclear, ...bracesUnclear(g.args.map(a => a.text)))
+      // `git remote add x "$URL"` before it: a real address contains neither $ nor a backtick
+      if (settings.some(c => /^remote\.[^=]+url=.*[$`]/s.test(c) && (pa.remote === null || c.startsWith(`remote.${pa.remote}.`)))) unclear.push('the address of the remote is a variable')
       // the current branch decides what is pushed, and without a named remote also where to
       const usesHead = pa.remote === null || (pa.refspecs.length ? pa.refspecs.some(s => refNames(s).includes('HEAD')) : !pa.tags)
       for (const head of usesHead ? possibleHeads(ctx) : [undefined]) {

@@ -449,6 +449,8 @@ test('git config and git remote add/set-url earlier in the same command count to
     assert.equal(decision(cmd, p), 'deny', cmd)
   for (const cmd of [`git remote add pub ${PUBLIC} && git push origin old`, `git remote add pub ${PUBLIC} && git push pub main`, `git remote set-url --delete origin ${PUBLIC}; git push --all`, 'git remote -v && git push --all'])
     assert.equal(run(cmd, p), undefined, cmd)
+  assert.match(run('git remote add new "$URL" && git push new main', p)?.reason ?? '', /address of the remote is a variable/)
+  assert.equal(run('git remote add new "$URL" && git push origin main', p), undefined)
   // the usual line to publish a repo for the first time
   g(p, 'remote', 'remove', 'origin')
   g(p, 'commit', '-q', '--allow-empty', '-m', 'x', '--author=T <private@example.test>')
