@@ -746,6 +746,13 @@ test('paths and addresses that contain git and push/commit are no hidden git cal
     'python3 -c "import git; git.Repo(\'.\').git.push(\'origin\', \'old\')"'])
     assert.equal(decision(cmd, d), 'deny', cmd)
 })
+test('gh: the text of a pull request, issue or release may talk about git, commands that gh can run may not', () => {
+  const d = mk(PUBLIC)
+  for (const cmd of ['gh pr create --title "Fix" --body "Uses git to look up the last commit"', "gh pr create --title Fix --body \"$(cat <<'EOF'\n- git add before a commit counts\n- then git push\nEOF\n)\"", 'gh pr comment 3 -b "run git push again"', 'gh issue create --title "git commit hangs"',
+    'gh release create v1 --notes "git push is checked"', 'gh api repos/x/y/issues -f body="git push fails"', 'GH_PAGER= gh search issues "git commit"']) assert.equal(run(cmd, d), undefined, cmd)
+  for (const cmd of ["gh alias set up '!git push'", 'gh codespace ssh -- git push', 'gh my-extension git push', 'gh pr create --body "$(git push origin old)"', 'gh pr view 3; ssh host git push']) assert.equal(decision(cmd, d), 'deny', cmd)
+  assert.match(run('npm test -- --grep "git commit"', d)?.reason ?? '', /if it is only text, put it into a file/)
+})
 test('git submodule foreach and git bisect run are searched for git push/commit', () => {
   const d = mk(PUBLIC)
   const priv = mk(PRIVATE)

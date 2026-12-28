@@ -838,6 +838,10 @@ function checkWrite(input, config, info) {
 
 // Programs that only print or search text: `echo "git push"` is not a git call.
 const TEXT_ONLY = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'cat', 'head', 'tail', 'wc', 'man', 'which', 'whereis', 'type', 'true', 'false', 'test', '['])
+// Commands of the GitHub CLI whose arguments are text for GitHub, such as the body of a pull request. Not `gh alias`, `gh codespace` or
+// extensions: they can run commands.
+const GH_TEXT = new Set(['api', 'gist', 'issue', 'label', 'pr', 'project', 'release', 'search'])
+const isTextOnly = cmd => TEXT_ONLY.has(cmd.name) || (cmd.name === 'gh' && GH_TEXT.has(cmd.argv[1]?.text))
 // A non-git program whose arguments mention `git ... push|commit` (python -c "os.system('git push')", find -exec git push \;, ssh host git push).
 // Not as part of a path, address or longer name: src/git/push.js, git+https://host/push, git commit-msg.
 const HIDDEN_GIT = /(?<![.\w-])git(?:\.exe)?(?![\w.@+/\\-])[\s\S]*?(?<![\w/-])(push|commit)(?![\w/-]|\.\w)/i
@@ -1045,7 +1049,7 @@ export function check(input, config, info) {
       if (cmd.name === 'git') { handleGit(cmd.xargs ? [...cmd.argv, XARGS_INPUT, XARGS_INPUT] : cmd.argv, cmd.dir, assigns, depth, null); continue }
       if (/^(export|declare|typeset)$/.test(cmd.name)) // `export VAR` without a value: unknown, so take the text $VAR, which matches no rule
         exported.push(...cmd.argv.slice(1).map(w => ({ scope: cmd.scope, text: w.text.includes('=') ? w.text : `${w.text}=$${w.text}` })))
-      if (TEXT_ONLY.has(cmd.name)) continue
+      if (isTextOnly(cmd)) continue
       if (HIDDEN_GIT.test(textOf(cmd.argv))) hidden.push({ by: 'a program other than git', ctx: { dir: cmd.dir ?? cwd, config } })
     }
   }
@@ -1055,7 +1059,7 @@ export function check(input, config, info) {
     const repo = repoInfo(ctx, config)
     const text = `waechter: ${by} gets "git ... push/commit" as an argument and may run it unseen`
     const tags = { rule: 'verstecktes-git', kind: 'anderes Programm', where: ctx }
-    if (repo?.isPublic) verdicts.push({ decision: 'deny', ...tags, reason: `${text}. Public repo, blocked. Call git directly.` })
+    if (repo?.isPublic) verdicts.push({ decision: 'deny', ...tags, reason: `${text}. Public repo, blocked. Call git directly; if it is only text, put it into a file or leave out these words.` })
     else verdicts.push({ decision: 'ask', ...tags, reason: `${text}. Run it anyway?` })
   }
 
@@ -1067,7 +1071,7 @@ export function check(input, config, info) {
     const repo = repoInfo({ dir: cwd, config }, config)
     const text = `waechter: cannot read this command safely (${uniq.join('; ')})`
     const tags = { rule: 'unklarer-befehl', kind: 'unklar', where: { dir: cwd } }
-    if (repo?.isPublic) return { decision: 'deny', ...tags, reason: `${text}. Public repo, blocked. Split it into plain git commands.` }
+    if (repo?.isPublic) return { decision: 'deny', ...tags, reason: `${text}. Public repo, blocked. Write it out as plain commands.` }
     return worst ?? { decision: 'ask', ...tags, reason: `${text}. Run it anyway?` }
   }
   return worst
