@@ -299,7 +299,23 @@ function gitEnv(assigns) {
 
 /** URLs a push to `remote` goes to (a remote can have several push URLs). Without a remote of that name it is a URL or path itself. */
 function pushUrls(ctx, remote) {
-  return (gitStr(ctx, ['remote', 'get-url', '--push', '--all', remote]) ?? remote).split('\n')
+  // get-url does not know a remote that exists only as -c
+  const given = (ctx.configs ?? []).map(c => /^remote\.(.+)\.(?:push)?url=(.*)$/is.exec(c)).filter(m => m?.[1] === remote).map(m => m[2])
+  return [...given, ...(gitStr(ctx, ['remote', 'get-url', '--push', '--all', remote]) ?? remote).split('\n')]
+}
+
+/** What `git config key value` or `git remote add/set-url name url` writes, as `key=value`; [] if it only reads or removes. */
+function configChanges(sub, args) {
+  const words = args.map(a => a.text)
+  const plain = words.filter(t => !t.startsWith('-'))
+  if (sub === 'remote') {
+    const [action, ...rest] = plain
+    const [name, url] = action === 'add' ? rest.slice(-2) : action === 'set-url' && !words.includes('--delete') ? rest : []
+    return url ? [`remote.${name}.url=${url}`] : []
+  }
+  if (words.some(t => /^(--(get|unset|remove|rename|file|blob)|-f)/.test(t))) return []
+  const key = plain.findIndex(t => t.includes('.')) // after `set` or the value of an option
+  return key >= 0 && key + 1 < plain.length ? [`${plain[key]}=${plain[key + 1]}`] : []
 }
 
 /** Name of the checked-out branch, undefined when HEAD is detached. `ctx.head`: assume that this one is checked out, see headAfter(). */
@@ -693,6 +709,7 @@ export function check(input, config, info) {
   const verdicts = []
   const hidden = [] // { by, ctx }: commands that get git push/commit as an argument, and the repo they run in
   const switches = [] // { ctx, target }: every `git switch`/`git checkout` so far, for a push that follows
+  const settings = [] // `key=value`: what `git config` and `git remote` commands so far write, for a push or commit that follows
 
   const ctxOf = (dir, g, assigns) => ({ ...gitContext(dir, g, assigns), configs: g.configs, env: gitEnv(assigns), config })
 
@@ -714,6 +731,7 @@ export function check(input, config, info) {
     if (g.sub !== 'push' && g.sub !== 'commit') {
       const target = (g.sub === 'switch' || g.sub === 'checkout') && dir !== null ? switchTarget(g.sub, g.args) : undefined
       if (target) switches.push({ ctx: ctxOf(dir, g, assigns), target })
+      if (g.sub === 'config' || g.sub === 'remote') settings.push(...configChanges(g.sub, g.args))
       if (GIT_BUILTINS.has(g.sub)) return
       resolveAlias(g, dir, assigns, depth)
       return
@@ -724,20 +742,21 @@ export function check(input, config, info) {
     const missing = [ctx.dir, ctx.gitDir, ctx.workTree].find(p => p !== undefined && !existsSync(p))
     if (missing !== undefined) { unclear.push(`${missing} does not exist yet, so git ${g.sub} there cannot be checked; run git ${g.sub} as its own command once it exists`); return }
     info?.seen?.push({ kind: `git ${g.sub}`, where: ctx })
+    // the repo as it is, and with the config that earlier commands of the same line write; the stricter verdict counts
+    const states = settings.length ? [ctx, { ...ctx, configs: [...settings, ...ctx.configs] }] : [ctx]
     const found = []
     if (g.sub === 'push') {
       const pa = parsePushArgs(g.args)
       unclear.push(...pa.unclear, ...bracesUnclear(g.args.map(a => a.text)))
       const takesHead = pa.refspecs.length ? pa.refspecs.some(s => refNames(s).includes('HEAD')) : !pa.tags
       for (const head of possibleHeads(ctx)) {
-        if (!head?.unknown) found.push(checkPush(g.args, { ...ctx, head }, config))
+        if (!head?.unknown) found.push(...states.map(state => checkPush(g.args, { ...state, head }, config)))
         else if (takesHead) unclear.push('the current branch is unknown after a git switch/checkout with a variable')
       }
     } else {
-      const repo = repoInfo(ctx, config)
       const ca = parseCommitArgs(g.args)
       unclear.push(...ca.unclear, ...bracesUnclear(ca.paths))
-      found.push(repo && checkCommit(g.args, repo, config))
+      for (const state of states) { const repo = repoInfo(state, config); found.push(repo && checkCommit(g.args, repo, config)) }
     }
     for (const v of found) if (v) verdicts.push({ ...v, kind: `git ${g.sub}`, where: ctx })
   }

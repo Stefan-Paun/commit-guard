@@ -409,6 +409,28 @@ test('push after git switch/checkout: addresses and remote of the new branch', (
   assert.equal(decision('git switch old && git push --all', p), 'deny')
 })
 
+test('git config and git remote add/set-url earlier in the same command count too', () => {
+  const d = mk(PUBLIC)
+  for (const cmd of ['git config user.email bad@example.test && git commit -m x', 'git config --global user.email bad@example.test; git commit -m x', 'git config set user.email bad@example.test && git -C sub commit -m x'])
+    assert.match(run(cmd, d)?.reason ?? '', /does not match/, cmd)
+  assert.match(run('git config push.default matching && git push', d)?.reason ?? '', /name the branch/)
+  for (const cmd of ['git config user.email && git commit -m x', 'git config --get user.email bad@example.test; git commit -m x', 'git config -f other.cfg user.email bad@example.test; git commit -m x', 'git config core.editor vim && git commit -m x', 'git commit -m x && git config user.email bad@example.test'])
+    assert.equal(run(cmd, d), undefined, cmd)
+  g(d, 'config', 'user.email', 'bad@example.test')
+  assert.equal(decision('git -C ../other config user.email t@users.noreply.github.com; git commit -m x', d), 'deny', 'a setting never makes the check weaker')
+
+  const p = mk(PRIVATE)
+  for (const cmd of [`git remote add pub ${PUBLIC} && git push --all pub`, `git remote add -f -t main pub ${PUBLIC} && git push pub old`, `git remote set-url origin ${PUBLIC} && git push --all`, `git remote set-url --push origin ${PUBLIC}; git push origin old`,
+    `git remote add pub ${PUBLIC} && git config remote.pushDefault pub && git push --all`, `git -c remote.pub.url=${PUBLIC} push --all pub`])
+    assert.equal(decision(cmd, p), 'deny', cmd)
+  for (const cmd of [`git remote add pub ${PUBLIC} && git push origin old`, `git remote add pub ${PUBLIC} && git push pub main`, `git remote set-url --delete origin ${PUBLIC}; git push --all`, 'git remote -v && git push --all'])
+    assert.equal(run(cmd, p), undefined, cmd)
+  // the usual line to publish a repo for the first time
+  g(p, 'remote', 'remove', 'origin')
+  g(p, 'commit', '-q', '--allow-empty', '-m', 'x', '--author=T <private@example.test>')
+  assert.match(run(`git remote add origin ${PUBLIC} && git push -u origin main`, p)?.reason ?? '', /private@example\.test/)
+})
+
 // ---- git push/commit inside the arguments of something else
 test('paths and addresses that contain git and push/commit are no hidden git call', () => {
   const d = mk(PUBLIC)

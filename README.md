@@ -39,7 +39,7 @@ Without a config, every repo counts as private: a key in the diff makes Claude C
 **What it does not do**
 
 - **The push check does not read content.** It looks at branches, flags and author addresses. A key that is already in a commit, for example one you made by hand, goes through on push.
-- `git add … && git commit …` in one command is checked against the stage *before* the `add`, so a key added there is missed. Let Claude run the two separately.
+- `git add … && git commit …` in one command is checked against the stage *before* the `add`, so a key added there is missed. Let Claude run the two separately. The same goes for most other steps in one line, for example the author addresses in `git merge x && git push`. waechter only follows `cd`, `export`, `git switch`/`git checkout`, `git remote add`/`set-url` and the identity and push settings of `git config`.
 - **Commands from Claude Code's [PowerShell tool](https://code.claude.com/docs/en/tools-reference#powershell-tool) are not checked**, only Bash commands. On Windows that tool is usually on: see [Windows](#windows).
 
 ## What it checks

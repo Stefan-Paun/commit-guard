@@ -39,7 +39,7 @@ Ohne Konfiguration gilt jedes Repo als privat: Bei einem Schlüssel im Diff frag
 **Was er nicht tut**
 
 - **Die Push-Prüfung liest keinen Inhalt.** Sie sieht Branches, Optionen und Autor-Adressen an. Ein Schlüssel, der schon in einem Commit steckt, etwa in einem von Hand gemachten, geht beim Push durch.
-- `git add … && git commit …` in einem Befehl wird gegen den Stand *vor* dem `add` geprüft, ein dort hinzugefügter Schlüssel wird also übersehen. Claude die beiden Befehle getrennt ausführen lassen.
+- `git add … && git commit …` in einem Befehl wird gegen den Stand *vor* dem `add` geprüft, ein dort hinzugefügter Schlüssel wird also übersehen. Claude die beiden Befehle getrennt ausführen lassen. Dasselbe gilt für die meisten anderen Schritte in einer Zeile, zum Beispiel für die Autor-Adressen bei `git merge x && git push`. Der Wächter verfolgt nur `cd`, `export`, `git switch`/`git checkout`, `git remote add`/`set-url` und die Einstellungen für Identität und Push aus `git config`.
 - **Befehle aus dem [PowerShell-Werkzeug](https://code.claude.com/docs/en/tools-reference#powershell-tool) von Claude Code werden nicht geprüft**, nur Bash-Befehle. Unter Windows ist dieses Werkzeug meist an: siehe [Windows](#windows).
 
 ## Was geprüft wird
