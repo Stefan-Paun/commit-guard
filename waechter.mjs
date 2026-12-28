@@ -325,7 +325,7 @@ function currentBranch(ctx) {
   return gitStr(ctx, ['symbolic-ref', '-q', 'HEAD'])?.replace(/^refs\/heads\//, '')
 }
 
-/** Branch and start point (words) that `git switch`/`git checkout` goes to; undefined when it only restores files. */
+/** Branch (created or not) and start point that `git switch`/`git checkout` goes to, as words; undefined when it only restores files. */
 function switchTarget(sub, args) {
   const words = []
   let branch
@@ -340,19 +340,24 @@ function switchTarget(sub, args) {
     else if (a.text === '-' || !a.text.startsWith('-')) words.push(a)
   }
   const [start] = words
-  if (branch) return { branch, start }
+  if (branch) return { branch, start, created: true }
   if (!start || (sub === 'checkout' && words.length > 1)) return undefined // `git checkout main file`
   return { branch: track ? { ...start, text: start.text.replace(/^(refs\/)?(remotes\/)?[^/]+\//, '') } : start, start } // --track origin/x creates x
 }
 
-/** HEAD after that switch: name of the branch and the commit it points at (HEAD for a new or unknown branch). */
-function headAfter(ctx, { branch, start }) {
+/** HEAD after that switch: name of the branch and the commit it points at. */
+function headAfter(ctx, { branch, start, created }) {
   if (branch.dyn || start?.dyn) return { unknown: true }
-  const previous = () => gitStr(ctx, ['rev-parse', '--symbolic-full-name', '@{-1}']) ?? 'HEAD'
-  const name = branch.text === '-' ? previous() : branch.text
-  const from = start?.text === '-' ? previous() : start?.text ?? 'HEAD'
+  const full = word => { // "-" and "@{-2}" stand for an earlier branch
+    const name = word === '-' ? '@{-1}' : word
+    return (/^@\{-\d+\}$/.test(name) && gitStr(ctx, ['rev-parse', '--symbolic-full-name', name])) || name
+  }
+  const name = full(branch.text)
+  const from = full(start?.text ?? 'HEAD')
   const commit = rev => gitStr(ctx, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`])
-  return { branch: refNames(parseRefspec(name))[0] ?? name, rev: commit(`refs/heads/${from}`) ?? commit(from) ?? 'HEAD' }
+  // No such commit: for a new branch the push check will not be able to read it and ask. Otherwise the word is a file or a branch still to come.
+  const rev = commit(`refs/heads/${from}`) ?? commit(from) ?? (created ? from : 'HEAD')
+  return { branch: refNames(parseRefspec(name))[0] ?? name, rev }
 }
 
 /** The remote `git push` uses when none is named, looked up in the same order as git does. */

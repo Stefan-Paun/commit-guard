@@ -376,10 +376,11 @@ test('push after git switch/checkout in the same command: the new branch counts 
   const d = mk(PUBLIC)
   const other = mk(PRIVATE)
   g(d, 'config', 'alias.co', 'checkout')
+  g(d, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
   g(d, 'checkout', '-q', 'old'); g(d, 'checkout', '-q', 'main') // so that "-" means old
   for (const cmd of ['git switch old && git push', 'git checkout old && git push origin HEAD', 'git checkout old; git push -u origin HEAD', 'git checkout -q old && npm test && (git push)', 'git checkout old -- && git push', 'git co old && git push',
     'git switch -C old main && git push -u origin HEAD', 'git checkout main -B old && git push', 'git checkout -Bold && git push origin @', 'git checkout --orphan old; git push', 'git switch --orphan=old; git push', 'git checkout --track origin/old && git push', 'git checkout --conflict diff3 old && git push',
-    'git switch --detach old && git push origin HEAD:x', 'git checkout old~1 && git push origin HEAD:x', 'git checkout refs/heads/old && git push origin HEAD~1:x', 'git switch - && git push', 'git switch main; cd sub; git switch old; git push'])
+    'git switch --detach old && git push origin HEAD:x', 'git checkout old~1 && git push origin HEAD:x', 'git checkout refs/heads/old && git push origin HEAD~1:x', 'git switch - && git push', 'git checkout @{-1} && git push', 'git switch main; cd sub; git switch old; git push'])
     assert.match(run(cmd, d)?.reason ?? '', /blocked list/, cmd)
   assert.match(run(`git -C '${d}' switch old && cd '${d}' && git push`, other)?.reason ?? '', /blocked list/)
   for (const cmd of ['git switch main && git push', 'git checkout -b new && git push -u origin HEAD', 'git switch -c new origin/main && git push', 'git switch old && git push origin main', 'git switch old && git log', `git -C '${other}' switch old && git push`,
@@ -402,6 +403,7 @@ test('push after git switch/checkout: addresses and remote of the new branch', (
   for (const cmd of ['git switch feature && git push origin HEAD', 'git checkout feature && git push', 'git switch -c copy feature && git push -u origin HEAD', 'git checkout --detach feature && git push origin HEAD:x'])
     assert.match(run(cmd, d)?.reason ?? '', /private@example\.test/, cmd)
   assert.equal(run('git checkout feature~1 && git push origin HEAD:x', d), undefined)
+  assert.match(run('git fetch origin; git checkout -b new origin/later && git push origin HEAD', d)?.reason ?? '', /could not read the commits/, 'the start point does not exist yet')
   const p = mk(PRIVATE)
   g(p, 'remote', 'add', 'pub', PUBLIC)
   g(p, 'config', 'branch.old.remote', 'pub')
