@@ -346,6 +346,43 @@ test('export holds for later git calls of the same shell, like VAR=x in front of
     assert.equal(run(cmd, d), undefined, cmd)
 })
 
+test('push after git switch/checkout in the same command: the new branch counts too', () => {
+  const d = mk(PUBLIC)
+  const other = mk(PRIVATE)
+  g(d, 'config', 'alias.co', 'checkout')
+  g(d, 'checkout', '-q', 'old'); g(d, 'checkout', '-q', 'main') // so that "-" means old
+  for (const cmd of ['git switch old && git push', 'git checkout old && git push origin HEAD', 'git checkout old; git push -u origin HEAD', 'git checkout -q old && npm test && (git push)', 'git checkout old -- && git push', 'git co old && git push',
+    'git switch -C old main && git push -u origin HEAD', 'git checkout main -B old && git push', 'git checkout -Bold && git push origin @', 'git checkout --orphan old; git push', 'git switch --orphan=old; git push', 'git checkout --track origin/old && git push', 'git checkout --conflict diff3 old && git push',
+    'git switch --detach old && git push origin HEAD:x', 'git checkout old~1 && git push origin HEAD:x', 'git checkout refs/heads/old && git push origin HEAD~1:x', 'git switch - && git push', 'git switch main; cd sub; git switch old; git push'])
+    assert.match(run(cmd, d)?.reason ?? '', /blocked list/, cmd)
+  assert.match(run(`git -C '${d}' switch old && cd '${d}' && git push`, other)?.reason ?? '', /blocked list/)
+  for (const cmd of ['git switch main && git push', 'git checkout -b new && git push -u origin HEAD', 'git switch -c new origin/main && git push', 'git switch old && git push origin main', 'git switch old && git log', `git -C '${other}' switch old && git push`,
+    'git checkout old -- a.txt && git push', 'git checkout old a.txt && git push', 'git checkout -- old && git push', 'git checkout a.txt && git push', 'git checkout -b && git push', 'git switch && git push', 'git push && git switch old'])
+    assert.equal(run(cmd, d), undefined, cmd)
+  assert.equal(run('git switch old && git push', other), undefined)
+  // which branch a variable names is unknown; that matters only for a push of the current branch
+  for (const cmd of ['git checkout "$B" && git push', 'git switch "$B"; git push origin HEAD:x', 'git switch -c new "$B" && git push origin HEAD']) {
+    assert.match(run(cmd, d)?.reason ?? '', /cannot read this command safely.*git (switch|checkout)/, cmd)
+    assert.equal(decision(cmd, other), 'ask', cmd)
+  }
+  for (const cmd of ['git checkout "$B" && git push origin main', 'git checkout "$B" && npm test', 'git checkout "$B" -- a.txt && git push']) assert.equal(run(cmd, d), undefined, cmd)
+})
+test('push after git switch/checkout: addresses and remote of the new branch', () => {
+  const d = mk(PUBLIC)
+  g(d, 'checkout', '-q', '-b', 'feature')
+  g(d, 'commit', '-q', '--allow-empty', '-m', 'x', '--author=T <private@example.test>')
+  g(d, 'checkout', '-q', 'main')
+  assert.equal(run('git push origin HEAD', d), undefined)
+  for (const cmd of ['git switch feature && git push origin HEAD', 'git checkout feature && git push', 'git switch -c copy feature && git push -u origin HEAD', 'git checkout --detach feature && git push origin HEAD:x'])
+    assert.match(run(cmd, d)?.reason ?? '', /private@example\.test/, cmd)
+  assert.equal(run('git checkout feature~1 && git push origin HEAD:x', d), undefined)
+  const p = mk(PRIVATE)
+  g(p, 'remote', 'add', 'pub', PUBLIC)
+  g(p, 'config', 'branch.old.remote', 'pub')
+  assert.equal(run('git push --all', p), undefined)
+  assert.equal(decision('git switch old && git push --all', p), 'deny')
+})
+
 // ---- git push/commit inside the arguments of something else
 test('paths and addresses that contain git and push/commit are no hidden git call', () => {
   const d = mk(PUBLIC)

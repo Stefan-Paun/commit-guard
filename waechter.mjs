@@ -302,10 +302,41 @@ function pushUrls(ctx, remote) {
   return (gitStr(ctx, ['remote', 'get-url', '--push', '--all', remote]) ?? '').split('\n')
 }
 
-/** Name of the checked-out branch, undefined when HEAD is detached. */
+/** Name of the checked-out branch, undefined when HEAD is detached. `ctx.head`: assume that this one is checked out, see headAfter(). */
 function currentBranch(ctx) {
+  if (ctx.head) return ctx.head.branch
   // full ref name: --short would say heads/main when a tag of the same name exists
   return gitStr(ctx, ['symbolic-ref', '-q', 'HEAD'])?.replace(/^refs\/heads\//, '')
+}
+
+/** Branch and start point (words) that `git switch`/`git checkout` goes to; undefined when it only restores files. */
+function switchTarget(sub, args) {
+  const words = []
+  let branch
+  let track = false
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    const create = /^(?:-[a-zA-Z]*?[bBcC]|--(?:create|force-create|orphan)(?:=|$))(.*)$/s.exec(a.text)
+    if (create) branch = create[1] ? { ...a, text: create[1] } : args[++i]
+    else if (a.text === '--conflict') i++
+    else if (a.text === '--' && sub === 'checkout' && i < args.length - 1) return undefined // files follow
+    else if (/^(-[a-z]*t|--track)/.test(a.text)) track = true
+    else if (a.text === '-' || !a.text.startsWith('-')) words.push(a)
+  }
+  const [start] = words
+  if (branch) return { branch, start }
+  if (!start || (sub === 'checkout' && words.length > 1)) return undefined // `git checkout main file`
+  return { branch: track ? { ...start, text: start.text.replace(/^(refs\/)?(remotes\/)?[^/]+\//, '') } : start, start } // --track origin/x creates x
+}
+
+/** HEAD after that switch: name of the branch and the commit it points at (HEAD for a new or unknown branch). */
+function headAfter(ctx, { branch, start }) {
+  if (branch.dyn || start?.dyn) return { unknown: true }
+  const previous = () => gitStr(ctx, ['rev-parse', '--symbolic-full-name', '@{-1}']) ?? 'HEAD'
+  const name = branch.text === '-' ? previous() : branch.text
+  const from = start?.text === '-' ? previous() : start?.text ?? 'HEAD'
+  const commit = rev => gitStr(ctx, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`])
+  return { branch: refNames(parseRefspec(name))[0] ?? name, rev: commit(`refs/heads/${from}`) ?? commit(from) ?? 'HEAD' }
 }
 
 /** The remote `git push` uses when none is named, looked up in the same order as git does. */
@@ -485,9 +516,9 @@ function checkPush(args, ctxIn, config) {
     if (config.blockForcePush && push.forceKinds.length)
       return { decision: 'deny', rule: 'force-push', reason: `waechter: force push (${[...new Set(push.forceKinds)].join(', ')}) to a public repo is blocked (blockForcePush).` }
 
-    const sources = push.refspecs.length
+    const sources = (push.refspecs.length
       ? push.refspecs.filter(s => !s.delete).map(s => s.src.replace(/^\+/, ''))
-      : push.tags ? [] : ['HEAD']
+      : push.tags ? [] : ['HEAD']).map(s => (ctx.head ? s.replace(/^(HEAD|@)(?=$|[~^])/, ctx.head.rev) : s))
     if (sources.length || push.tags) {
       const unreadable = { decision: 'ask', rule: 'push-unlesbar', reason: 'waechter: could not read the commits to push, so their author addresses are unchecked. Really push?' }
       // addresses that do not match, in commits that none of the given remotes has
@@ -646,6 +677,7 @@ export function check(input, config, info) {
   const unclear = [...parsed.unclear]
   const verdicts = []
   const hidden = [] // { by, ctx }: commands that get git push/commit as an argument, and the repo they run in
+  const switches = [] // { ctx, target }: every `git switch`/`git checkout` so far, for a push that follows
 
   const ctxOf = (dir, g, assigns) => ({ ...gitContext(dir, g, assigns), configs: g.configs, env: gitEnv(assigns), config })
 
@@ -665,6 +697,8 @@ export function check(input, config, info) {
     // the command runs in other repos (submodules) or at other commits, so it cannot be checked like a typed one
     if ((g.sub === 'submodule' || g.sub === 'bisect') && HIDDEN_GIT.test(textOf(g.args))) hidden.push({ by: `git ${g.sub}`, ctx: dir === null ? { dir: cwd, config } : ctxOf(dir, g, assigns) })
     if (g.sub !== 'push' && g.sub !== 'commit') {
+      const target = (g.sub === 'switch' || g.sub === 'checkout') && dir !== null ? switchTarget(g.sub, g.args) : undefined
+      if (target) switches.push({ ctx: ctxOf(dir, g, assigns), target })
       if (GIT_BUILTINS.has(g.sub)) return
       resolveAlias(g, dir, assigns, depth)
       return
@@ -675,18 +709,30 @@ export function check(input, config, info) {
     const missing = [ctx.dir, ctx.gitDir, ctx.workTree].find(p => p !== undefined && !existsSync(p))
     if (missing !== undefined) { unclear.push(`${missing} does not exist yet, so git ${g.sub} there cannot be checked; run git ${g.sub} as its own command once it exists`); return }
     info?.seen?.push({ kind: `git ${g.sub}`, where: ctx })
-    let v
+    const found = []
     if (g.sub === 'push') {
       const pa = parsePushArgs(g.args)
       unclear.push(...pa.unclear, ...bracesUnclear(g.args.map(a => a.text)))
-      v = checkPush(g.args, ctx, config)
+      const takesHead = pa.refspecs.length ? pa.refspecs.some(s => refNames(s).includes('HEAD')) : !pa.tags
+      for (const head of possibleHeads(ctx)) {
+        if (!head?.unknown) found.push(checkPush(g.args, { ...ctx, head }, config))
+        else if (takesHead) unclear.push('the current branch is unknown after a git switch/checkout with a variable')
+      }
     } else {
       const repo = repoInfo(ctx, config)
       const ca = parseCommitArgs(g.args)
       unclear.push(...ca.unclear, ...bracesUnclear(ca.paths))
-      v = repo && checkCommit(g.args, repo, config)
+      found.push(repo && checkCommit(g.args, repo, config))
     }
-    if (v) verdicts.push({ ...v, kind: `git ${g.sub}`, where: ctx })
+    for (const v of found) if (v) verdicts.push({ ...v, kind: `git ${g.sub}`, where: ctx })
+  }
+
+  /** HEAD as it is now (undefined) and after every earlier switch in the same repo: any of them may fail, so all count. */
+  function possibleHeads(ctx) {
+    if (!switches.length) return [undefined]
+    const gitDir = c => gitStr(c, ['rev-parse', '--absolute-git-dir'])
+    const here = gitDir(ctx)
+    return [undefined, ...switches.filter(s => gitDir(s.ctx) === here).map(s => headAfter(s.ctx, s.target))]
   }
 
   // `git <alias>`: look the alias up (with the same protection flags as every own git call) and check what it expands to.
