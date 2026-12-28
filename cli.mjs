@@ -186,7 +186,7 @@ export async function init(opts, io, env = process.env) {
   if (createConfig) {
     mkdirSync(dirname(cfgPath), { recursive: true })
     writeFileSync(cfgPath, STARTER_CONFIG, { flag: 'wx', mode: 0o600 })
-    out(`Config created: ${cfgPath}. Add your public repos to publicRepoPatterns; all other keys are explained in config.example.json.`)
+    out(`Config created: ${cfgPath}. Add your public repos to publicRepoPatterns; config.example.json shows all other keys.`)
   }
   if (!opts.entfernen) out(`Restart Claude Code (or open /hooks) so the hook is picked up, then run: ${SELF} doctor`)
   return 0

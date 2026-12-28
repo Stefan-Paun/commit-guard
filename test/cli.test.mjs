@@ -7,6 +7,7 @@ import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { doctor, formatDoctor, parseArgs, claudeDir, configPath, scriptFromCommand, selfTest, STARTER_CONFIG } from '../cli.mjs'
 import { hookCommand } from '../setup.mjs'
+import { DEFAULT_CONFIG } from '../waechter.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../waechter.mjs', import.meta.url))
 const temp = () => mkdtempSync(join(tmpdir(), 'waechter-cli-'))
@@ -287,6 +288,12 @@ test('README: no hook command uses %VAR%', () => {
     assert.ok(commands.length, file)
     for (const c of commands) assert.match(c, /^node "?\$HOME\//, file)
   }
+})
+
+test('config.example.json has every key; it is plain JSON, so nothing may promise explanations in it', () => {
+  const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+  assert.deepEqual(Object.keys(JSON.parse(read('config.example.json'))).sort(), Object.keys(DEFAULT_CONFIG).sort())
+  for (const file of ['README.md', 'README.de.md', 'cli.mjs']) assert.doesNotMatch(read(file), /(explained in|erklärt) `?config\.example/, file)
 })
 
 test('doctor finds an invalid config and reports unknown fields as a warning', () => {

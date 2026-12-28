@@ -84,7 +84,7 @@ Note that "unclear -> deny" in public repos also hits commands that are not git 
 
 Findings in a public repo are **denied**; in any other repo Claude Code **asks** you. If the hook itself fails, it asks.
 
-Limitations: it parses the command string (it never executes or evaluates anything), so `git add && git commit` in one command sees the old stage (run them separately); aliases and scripts that call git are not detected.
+Limitations: it parses the command string (it never executes or evaluates anything), so `git add && git commit` in one command sees the old stage (run them separately). Scripts that call git are not detected, nor are aliases and functions from your shell profile; git's own aliases are (see above).
 
 ## False positives (allow list)
 
@@ -184,7 +184,7 @@ node commit-guard/waechter.mjs init     # shows the change to ~/.claude/settings
 node commit-guard/waechter.mjs doctor   # checks everything and runs a self-test
 ```
 
-**`waechter init`** adds the hook to Claude Code's `settings.json` and creates a starter config `{ "publicRepoPatterns": [] }` if there is none (nothing beyond the defaults; all keys are explained in `config.example.json`).
+**`waechter init`** adds the hook to Claude Code's `settings.json` and creates a starter config `{ "publicRepoPatterns": [] }` if there is none (nothing beyond the defaults; `config.example.json` shows all keys).
 
 - It first prints exactly what would change (a diff) and writes only after you confirm, or with `--ja`/`--yes`. `--trocken`/`--dry-run` never writes.
 - Before changing the file it keeps a copy next to it (`settings.json.waechter-backup-<time>`).
@@ -233,7 +233,7 @@ This is enough to start; put in your own public repo:
 
 Each entry is a regex that is searched in the URL of `origin` (`git remote get-url origin`), so `your-user/` covers all your repos. In these repos findings are blocked instead of asked, the push rules apply, and commits need a GitHub `noreply` author address (`requiredEmailPattern` changes that).
 
-All other keys are optional. [`config.example.json`](config.example.json) shows every one of them; take over only the keys you need, because its values are placeholders and it switches on `sensitiveFilePatterns`, which is off by default. Most keys are lists of regex strings, the others are switches (`true`/`false`), numbers or single strings; `waechter doctor` reports wrong types. Without a config only the 10 built-in secret patterns run and no repo counts as public.
+All other keys are optional. [`config.example.json`](config.example.json) shows every one of them, and `DEFAULT_CONFIG` in [`waechter.mjs`](waechter.mjs) explains each in one line; take over only the keys you need, because its values are placeholders and it switches on `sensitiveFilePatterns`, which is off by default. Most keys are lists of regex strings, the others are switches (`true`/`false`), numbers or single strings; `waechter doctor` reports wrong types. Without a config only the 10 built-in secret patterns run and no repo counts as public.
 
 Large diffs: if the staged diff (or the push log) is bigger than `maxDiffMegabytes` (default 20) or git takes longer than 10 s, waechter does not pass silently but asks: "diff too large or too slow to scan, check manually". To keep big commits scannable, `skipScanPaths` (default empty, opt-in) takes git globs such as `**/package-lock.json` or `**/*.min.js` that are excluded from the commit scan. The globs count from the top of the repo, wherever the commit runs. If git cannot produce the diff at all, waechter asks as well. Files git treats as binary (a NUL byte, UTF-16, `-diff` in `.gitattributes`) are scanned as text and count towards the limit; text inside compressed formats (zip, docx, most PDFs) is not visible to the scan. Skipped paths are not checked at all, so use it sparingly.
 
