@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { check, DEFAULT_CONFIG } from '../waechter.mjs'
@@ -338,6 +338,33 @@ test('commit/push in a directory that does not exist yet is unclear, not allowed
   assert.equal(run('cd sub && git push origin main', d), undefined)
 })
 
+test('commit/push after a cd that cannot work is unclear: the shell stays in the repo', () => {
+  const d = mk(PUBLIC)
+  writeFileSync(join(d, 'file.txt'), 'x\n')
+  const targets = ['file.txt']
+  if (process.platform !== 'win32' && process.getuid() !== 0) { // no permission to enter; Windows and root have none of this
+    mkdirSync(join(d, 'locked'), { mode: 0 })
+    targets.push('locked')
+  }
+  for (const target of targets) {
+    for (const cmd of [`cd ${target}; git push --all origin`, `cd ${target}\ngit push origin old`, `cd ${target}; git commit -m x`, `git -C ${target} push origin old`]) {
+      const v = run(cmd, d)
+      assert.equal(v?.decision, 'deny', cmd)
+      assert.match(v.reason, /cannot be entered/, cmd)
+    }
+  }
+  assert.equal(run('cd file.txt; git status', d), undefined)
+})
+test('commit/push in a repo that git cannot read for the hook asks, unlike a folder without a repo', () => {
+  const d = mk(PUBLIC)
+  rmSync(join(d, '.git', 'HEAD')) // stands for a wrong owner or missing rights, too
+  for (const cmd of ['git push --all origin', 'cd sub && git commit -m x', `GIT_DIR='${join(d, '.git')}' git push`]) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'ask', cmd)
+    assert.match(v.reason, /cannot read the repository/, cmd)
+  }
+  assert.equal(run('git status', d), undefined)
+})
 test('commit/push in a repo that git init or git clone creates in the same command asks', () => {
   const none = mkdtempSync(join(tmpdir(), 'waechter-none-')) // an ordinary folder outside of any repo
   for (const cmd of ['git init && git add -A && git commit -m x', `git init -q .\ngit remote add origin ${PUBLIC}\ngit push -u origin main`, 'git clone https://host.invalid/x.git . && git push --all']) {

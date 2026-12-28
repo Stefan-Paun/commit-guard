@@ -2,7 +2,7 @@
 // waechter: Claude Code PreToolUse hook that checks `git commit` and `git push`
 // for secrets, private identifiers and risky branches. No dependencies.
 import { execFileSync } from 'node:child_process'
-import { readFileSync, existsSync, lstatSync, realpathSync } from 'node:fs'
+import { readFileSync, existsSync, lstatSync, statSync, accessSync, constants, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, dirname, resolve, relative, basename, isAbsolute, sep } from 'node:path'
 import { parseShell, trackDirs } from './shell.mjs'
@@ -661,6 +661,26 @@ function checkPush(args, ctxIn, config) {
   if (repo.alwaysAsk) return { decision: 'ask', rule: 'immer-fragen', reason: 'waechter: this remote is on the always-ask list. Really push?' }
 }
 
+/** Can a shell `cd` there? */
+function canEnter(dir) {
+  try { accessSync(dir, constants.X_OK); return statSync(dir).isDirectory() } catch { return false }
+}
+const repoAbove = dir => existsSync(join(dir, '.git')) || (dirname(dir) !== dir && repoAbove(dirname(dir)))
+
+/**
+ * Why waechter cannot look at the repo of a commit or push; undefined if it can, or if there clearly is no repo (then git refuses by itself).
+ * `createsRepo`: a `git init` or `git clone` came before in the same command.
+ */
+function blindSpot(ctx, sub, createsRepo) {
+  const notYet = what => `${what} does not exist yet, so git ${sub} there cannot be checked; run git ${sub} as its own command once it exists`
+  const missing = [ctx.dir, ctx.gitDir, ctx.workTree].find(p => p !== undefined && !existsSync(p)) // made by the same command, or a typo
+  if (missing !== undefined) return notYet(missing)
+  if (!canEnter(ctx.dir)) return `${ctx.dir} cannot be entered, so git ${sub} would run in another folder`
+  if (gitStr(ctx, ['rev-parse', '--git-dir']) !== undefined) return undefined
+  if (createsRepo) return notYet(`a repository in ${ctx.dir}`)
+  if (ctx.gitDir || repoAbove(ctx.dir)) return `git cannot read the repository in ${ctx.dir}, so git ${sub} there cannot be checked`
+}
+
 const SEVERITY = { deny: 2, ask: 1 }
 
 // New content of a write/edit tool call: Write.content, Edit.new_string,
@@ -817,10 +837,8 @@ export function check(input, config, info) {
     if (g.sub !== 'push' && g.sub !== 'commit') { handleOther(g, dir, assigns, depth); return }
     if (dir === null) { unclear.push('the directory is unknown after a cd with a variable or "cd -"'); return }
     const ctx = ctxOf(dir, g, assigns)
-    // Created earlier in the same command, or a typo (then the shell stays where it is): git cannot be asked about it now.
-    const missing = [ctx.dir, ctx.gitDir, ctx.workTree].find(p => p !== undefined && !existsSync(p)) ??
-      (createsRepo && gitStr(ctx, ['rev-parse', '--git-dir']) === undefined ? `a repository in ${ctx.dir}` : undefined)
-    if (missing !== undefined) { unclear.push(`${missing} does not exist yet, so git ${g.sub} there cannot be checked; run git ${g.sub} as its own command once it exists`); return }
+    const blind = blindSpot(ctx, g.sub, createsRepo)
+    if (blind) { unclear.push(blind); return }
     info?.seen?.push({ kind: `git ${g.sub}`, where: ctx })
     // the repo as it is, and with the config that earlier commands of the same line write; the stricter verdict counts
     const states = settings.length ? [ctx, { ...ctx, configs: [...settings, ...ctx.configs] }] : [ctx]
