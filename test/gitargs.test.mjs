@@ -19,6 +19,7 @@ const GLOBALS = [
   ['git -C /a -C b push', { sub: 'push', dirs: ['/a', 'b'] }],
   ['git -C /a -c user.name=x push', { sub: 'push', dirs: ['/a'], configs: ['user.name=x'] }],
   ['git -c core.editor=true -c a.b=c commit', { sub: 'commit', configs: ['core.editor=true', 'a.b=c'] }],
+  ['git --config-env=user.email=E --config-env a.b=F commit', { sub: 'commit', configs: [], configEnv: ['user.email=E', 'a.b=F'] }],
   ['git --git-dir=/g push', { sub: 'push', gitDir: '/g' }],
   ['git --git-dir /g --work-tree /w push', { sub: 'push', gitDir: '/g', workTree: '/w' }],
   ['git --work-tree=/w commit', { sub: 'commit', workTree: '/w' }],

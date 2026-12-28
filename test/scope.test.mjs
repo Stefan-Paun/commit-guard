@@ -492,6 +492,40 @@ test('export holds for later git calls of the same shell, like VAR=x in front of
     assert.equal(run(cmd, d), undefined, cmd)
 })
 
+test('commit with GIT_INDEX_FILE: the index that gets committed is scanned', () => {
+  const d = mk(PUBLIC)
+  const other = join(root, `index-${++counter}`)
+  writeFileSync(join(d, 'k.txt'), `key ${fakeKey}\n`)
+  for (const file of [other, 'sub/index']) { // git counts a relative path from the top of the repo
+    for (const a of [['read-tree', 'HEAD'], ['add', 'k.txt']]) execFileSync('git', ['-C', d, ...a], { stdio: 'ignore', env: { ...process.env, GIT_INDEX_FILE: file } })
+  }
+  assert.equal(run('git commit -m x', d), undefined)
+  for (const cmd of [`GIT_INDEX_FILE='${other}' git commit -m x`, `export GIT_INDEX_FILE='${other}'; git commit -m x`, `env GIT_INDEX_FILE='${other}' git commit -m x`, 'GIT_INDEX_FILE=sub/index git commit -m x', 'cd sub && GIT_INDEX_FILE=sub/index git commit -m x'])
+    assert.match(run(cmd, d)?.reason ?? '', /AWS access key in k\.txt/, cmd)
+  for (const cmd of ['GIT_INDEX_FILE=$(mktemp) git commit -m x', 'export GIT_INDEX_FILE="$I"; git commit -m x', 'GIT_INDEX_FILE=new git read-tree HEAD && GIT_INDEX_FILE=new git commit -m x']) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, /does not exist yet.*own command/, cmd)
+  }
+  for (const cmd of ['GIT_INDEX_FILE=.git/index git commit -m x', 'GIT_INDEX_FILE=$(mktemp) git status', 'GIT_INDEX_FILE=$(mktemp) git push origin main']) assert.equal(run(cmd, d), undefined, cmd)
+})
+test('commit/push with settings from a variable or another file is unclear: they may change identity or target', () => {
+  const d = mk(PUBLIC)
+  const priv = mk(PRIVATE)
+  for (const r of [d, priv]) g(r, 'config', 'alias.ci', 'commit')
+  for (const cmd of ['git --config-env=user.email=E commit -m x', 'E=bad@example.test git --config-env user.email=E commit -m x', 'git --config-env=user.email=E ci -m x', 'git --config-env=remote.origin.pushurl=U push',
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.email GIT_CONFIG_VALUE_0=bad@example.test git commit -m x', 'GIT_CONFIG_GLOBAL=other.cfg git commit -m x', 'export GIT_CONFIG_GLOBAL=other.cfg; git push', 'HOME=/x git commit -m x',
+    'git -c include.path=other.cfg commit -m x', "git -c 'includeIf.onbranch:main.path=other.cfg' commit -m x", 'git config include.path ../other.cfg && git commit -m x']) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, /settings/, cmd)
+    assert.doesNotMatch(v.reason, /bad@example|other\.cfg/, 'names only, no values')
+    assert.equal(decision(cmd, priv), 'ask', cmd)
+  }
+  for (const cmd of ['git --config-env=http.extraHeader=H push origin main', 'GIT_SSH_COMMAND="ssh -i key" git push origin main', 'GIT_EDITOR=true git commit --amend', 'GIT_CONFIG_NOSYSTEM=1 git commit -m x', 'GIT_CONFIG_GLOBAL=other.cfg git log', 'git --config-env=user.email=E status'])
+    assert.equal(run(cmd, d), undefined, cmd)
+})
+
 test('push after git switch/checkout in the same command: the new branch counts too', () => {
   const d = mk(PUBLIC)
   const other = mk(PRIVATE)

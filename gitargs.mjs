@@ -12,10 +12,11 @@ const INFO_FLAGS = new Set(['--version', '-v', '--help', '-h'])
 /**
  * Splits `git [global options] <subcommand> <args...>`.
  * @param {{text:string,dyn:boolean}[]} argv words, argv[0] is the git program
- * @returns {{dirs:string[], gitDir?:string, workTree?:string, configs:string[], sub:string|null, args:object[], unclear:string[]}}
+ * @returns {{dirs:string[], gitDir?:string, workTree?:string, configs:string[], configEnv:string[], sub:string|null, args:object[], unclear:string[]}}
+ * `configs`: `key=value` of -c; `configEnv`: `key=VARIABLE` of --config-env
  */
 export function parseGit(argv) {
-  const r = { dirs: [], configs: [], sub: null, args: [], unclear: [] }
+  const r = { dirs: [], configs: [], configEnv: [], sub: null, args: [], unclear: [] }
   let i = 1
   const dynCheck = w => { if (w.dyn) r.unclear.push(`git option value "${w.text}" contains a variable`) }
   while (i < argv.length) {
@@ -36,7 +37,7 @@ export function parseGit(argv) {
       else if (name === '--git-dir') r.gitDir = val
       else if (name === '--work-tree') r.workTree = val
       else if (name === '-c') { r.configs.push(val); if (/^alias\./i.test(val)) r.unclear.push('git -c alias.* defines a command that waechter cannot follow') }
-      else if (name === '--config-env' && /^alias\./i.test(val)) r.unclear.push('git --config-env alias.* defines a command that waechter cannot follow')
+      else if (name === '--config-env') { r.configEnv.push(val); if (/^alias\./i.test(val)) r.unclear.push('git --config-env alias.* defines a command that waechter cannot follow') }
       continue
     }
     if (name === '--exec-path') { i++; continue } // --exec-path=<path>

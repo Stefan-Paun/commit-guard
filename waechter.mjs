@@ -6,7 +6,7 @@ import { readFileSync, existsSync, lstatSync, statSync, accessSync, constants, r
 import { homedir } from 'node:os'
 import { join, dirname, resolve, relative, basename, isAbsolute, sep } from 'node:path'
 import { parseShell, trackDirs } from './shell.mjs'
-import { parseGit, parseCommitArgs, parsePushArgs, parseRefspec, refNames, stripHeads, gitContext } from './gitargs.mjs'
+import { parseGit, parseCommitArgs, parsePushArgs, parseRefspec, refNames, stripHeads, gitContext, resolveFrom } from './gitargs.mjs'
 import { fileURLToPath } from 'node:url'
 import { scanEntropyDiff, scanEntropyText, isGeneratedFile, entropyOptions, ENTROPY_DEFAULTS } from './entropy.mjs'
 import { makeEntry, writeEntry, NO_REPO } from './audit.mjs'
@@ -253,7 +253,11 @@ const megabytes = config => Math.max(Number(config?.maxDiffMegabytes) || DEFAULT
 const tooBig = config => ({ decision: 'ask', rule: 'diff-zu-gross', reason: `waechter: diff too large or too slow to scan (limit ${megabytes(config)} MB), check manually` })
 
 // Environment variables from `VAR=x git ...` that change what git would do.
-const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL'])
+const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL'])
+// Variables that make git read other settings than waechter does. GIT_CONFIG_NOSYSTEM only leaves some out.
+const SETTINGS_ENV = /^(GIT_CONFIG_(?!NOSYSTEM)\w+|GIT_COMMON_DIR|HOME|XDG_CONFIG_HOME)=/
+// `include.path` and `includeIf.<condition>.path`: settings in another file
+const INCLUDE = /^include(if\..*)?\.path=/is
 
 // Keys of `git -c key=value` that are passed on to waechter's own git calls (identity, URL rewriting, push target).
 // Of remote.* only these: uploadpack and others start programs.
@@ -673,7 +677,8 @@ const repoAbove = dir => existsSync(join(dir, '.git')) || (dirname(dir) !== dir 
  */
 function blindSpot(ctx, sub, createsRepo) {
   const notYet = what => `${what} does not exist yet, so git ${sub} there cannot be checked; run git ${sub} as its own command once it exists`
-  const missing = [ctx.dir, ctx.gitDir, ctx.workTree].find(p => p !== undefined && !existsSync(p)) // made by the same command, or a typo
+  const index = sub === 'commit' ? ctx.env.GIT_INDEX_FILE : undefined
+  const missing = [ctx.dir, ctx.gitDir, ctx.workTree, index].find(p => p !== undefined && !existsSync(p)) // made by the same command, or a typo
   if (missing !== undefined) return notYet(missing)
   if (!canEnter(ctx.dir)) return `${ctx.dir} cannot be entered, so git ${sub} would run in another folder`
   if (gitStr(ctx, ['rev-parse', '--git-dir']) !== undefined) return undefined
@@ -814,6 +819,7 @@ export function check(input, config, info) {
     if (inherit) { // options given before an alias name still apply to the alias
       g.dirs = [...inherit.dirs, ...g.dirs]
       g.configs = [...inherit.configs, ...g.configs]
+      g.configEnv = [...inherit.configEnv, ...g.configEnv]
       g.gitDir ??= inherit.gitDir
       g.workTree ??= inherit.workTree
     }
@@ -824,8 +830,17 @@ export function check(input, config, info) {
     if (g.sub !== 'push' && g.sub !== 'commit') { handleOther(g, dir, assigns, depth); return }
     if (dir === null) { unclear.push('the directory is unknown after a cd with a variable or "cd -"'); return }
     const ctx = ctxOf(dir, g, assigns)
+    // git counts a relative path from the top of the repo
+    if (ctx.env.GIT_INDEX_FILE) ctx.env.GIT_INDEX_FILE = resolveFrom(gitStr(ctx, ['rev-parse', '--show-toplevel']) ?? ctx.dir, ctx.env.GIT_INDEX_FILE)
     const blind = blindSpot(ctx, g.sub, createsRepo)
     if (blind) { unclear.push(blind); return }
+    // only the names go into the message: a value may be a private address
+    const unread = [
+      ...assigns.filter(a => SETTINGS_ENV.test(a)),
+      ...g.configEnv.filter(c => SAFE_CONFIG.test(c)),
+      ...[...settings, ...g.configs].filter(c => INCLUDE.test(c)),
+    ].map(s => s.split('=')[0])
+    if (unread.length) unclear.push(`git ${g.sub} takes settings from a place that waechter does not read (${[...new Set(unread)].join(', ')})`)
     info?.seen?.push({ kind: `git ${g.sub}`, where: ctx })
     // the repo as it is, and with the config that earlier commands of the same line write; the stricter verdict counts
     const states = settings.length ? [ctx, { ...ctx, configs: [...settings, ...ctx.configs] }] : [ctx]
@@ -878,7 +893,7 @@ export function check(input, config, info) {
         return
       case 'config':
       case 'remote':
-        settings.push(...configChanges(g.sub, g.args).filter(c => SAFE_CONFIG.test(c)))
+        settings.push(...configChanges(g.sub, g.args).filter(c => SAFE_CONFIG.test(c) || INCLUDE.test(c)))
         return
       default:
         if (!GIT_BUILTINS.has(g.sub)) resolveAlias(g, dir, assigns, depth)
