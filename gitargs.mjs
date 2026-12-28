@@ -53,9 +53,9 @@ export function parseGit(argv) {
   return r
 }
 
-/** Converts Git-Bash style /c/dir to C:\dir on Windows; leaves everything else alone. */
+/** Converts /c/dir (Git Bash) and /cygdrive/c/dir (Cygwin) to C:\dir on Windows; leaves everything else alone. */
 export function nativePath(p, platform = process.platform) {
-  const m = /^\/([a-zA-Z])(?:\/(.*))?$/.exec(p)
+  const m = /^(?:\/cygdrive)?\/([a-zA-Z])(?:\/(.*))?$/.exec(p)
   if (platform === 'win32' && m) return `${m[1].toUpperCase()}:\\${(m[2] ?? '').replace(/\//g, '\\')}`
   return p
 }

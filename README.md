@@ -249,7 +249,7 @@ Large diffs: if the staged diff (or the push log) is bigger than `maxDiffMegabyt
 
 `waechter doctor` warns if it is missing. All of this comes from the Claude Code docs and has not been tried on a Windows machine.
 
-Claude Code runs commands of the Bash tool through Git Bash, so the parser reads POSIX shell syntax. Quote Windows paths (`git -C "C:\work\repo" push`) or use Git-Bash style (`/c/work/repo`, converted automatically). `waechter init` writes the hook entry with the full path. By hand, in `%USERPROFILE%\.claude\settings.json` (use `$HOME` in the command: `%USERPROFILE%` is only expanded by cmd.exe, and Claude Code runs hooks through Git Bash or PowerShell):
+Claude Code runs commands of the Bash tool through Git Bash, so the parser reads POSIX shell syntax. Quote Windows paths (`git -C "C:\work\repo" push`) or use Git-Bash style (`/c/work/repo`, converted automatically; `/cygdrive/c/work/repo` too). `waechter init` writes the hook entry with the full path. By hand, in `%USERPROFILE%\.claude\settings.json` (use `$HOME` in the command: `%USERPROFILE%` is only expanded by cmd.exe, and Claude Code runs hooks through Git Bash or PowerShell):
 
 ```json
 {

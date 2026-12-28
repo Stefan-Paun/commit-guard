@@ -169,9 +169,10 @@ test('cd is followed and composed', () => {
   assert.deepEqual(dirs('cd && git push'), ['cd@/w', 'git@/h'])
   assert.deepEqual(dirs("cd 'my dir' && git push"), ['cd@/w', 'git@/w/my dir'])
 })
-test('cd understands Git Bash paths on Windows', () => {
+test('cd understands Git Bash and Cygwin paths on Windows', () => {
   const win = src => trackDirs(parseShell(src).commands, 'C:\\w', { platform: 'win32' }).at(-1).dir
   assert.equal(win('cd /d/repo && git push'), 'D:\\repo')
+  assert.equal(win('cd /cygdrive/d/repo && git push'), 'D:\\repo')
   assert.equal(win('cd a && git push'), 'C:\\w\\a')
 })
 test('cd inside a subshell does not leak', () => {

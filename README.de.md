@@ -183,7 +183,7 @@ Repo klonen und in `~/.claude/settings.json` einen `PreToolUse`-Hook mit Matcher
 
 `waechter doctor` warnt, wenn der Eintrag fehlt. All das stammt aus der Claude-Code-Doku und wurde nicht auf einem Windows-Rechner ausprobiert.
 
-Befehle des Bash-Werkzeugs führt Claude Code über Git Bash aus, der Zerleger liest daher POSIX-Syntax. Windows-Pfade in Anführungszeichen setzen (`git -C "C:\work\repo" push`) oder Git-Bash-Schreibweise (`/c/work/repo`) nutzen. `waechter init` trägt den Hook mit vollem Pfad ein. Von Hand in `%USERPROFILE%\.claude\settings.json`: Befehl `node "$HOME/tools/commit-guard/waechter.mjs"` ([JSON-Beispiel](README.md#windows)). Im Befehl `$HOME` nehmen: `%USERPROFILE%` ersetzt nur cmd.exe, Claude Code startet Hooks aber über Git Bash oder PowerShell. Standard-Konfiguration: `%USERPROFILE%\.config\waechter\config.json`. Die Datei darf mit einem BOM beginnen oder UTF-16 sein, wie Windows PowerShell 5.1 sie schreibt.
+Befehle des Bash-Werkzeugs führt Claude Code über Git Bash aus, der Zerleger liest daher POSIX-Syntax. Windows-Pfade in Anführungszeichen setzen (`git -C "C:\work\repo" push`) oder Git-Bash-Schreibweise (`/c/work/repo`, auch `/cygdrive/c/work/repo`) nutzen. `waechter init` trägt den Hook mit vollem Pfad ein. Von Hand in `%USERPROFILE%\.claude\settings.json`: Befehl `node "$HOME/tools/commit-guard/waechter.mjs"` ([JSON-Beispiel](README.md#windows)). Im Befehl `$HOME` nehmen: `%USERPROFILE%` ersetzt nur cmd.exe, Claude Code startet Hooks aber über Git Bash oder PowerShell. Standard-Konfiguration: `%USERPROFILE%\.config\waechter\config.json`. Die Datei darf mit einem BOM beginnen oder UTF-16 sein, wie Windows PowerShell 5.1 sie schreibt.
 
 ## Konfiguration
 

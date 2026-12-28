@@ -77,6 +77,10 @@ test('resolveFrom: absolute vs relative and Windows paths', () => {
   assert.equal(nativePath('/c', 'win32'), 'C:\\')
   assert.equal(nativePath('/c/Users/x', 'linux'), '/c/Users/x')
   assert.equal(nativePath('/usr/x', 'win32'), '/usr/x')
+  assert.equal(nativePath('/cygdrive/c/Users/x', 'win32'), 'C:\\Users\\x')
+  assert.equal(nativePath('/cygdrive/d', 'win32'), 'D:\\')
+  assert.equal(nativePath('/cygdrive/c/x', 'linux'), '/cygdrive/c/x')
+  assert.equal(resolveFrom('C:\\w', '/cygdrive/d/x', 'win32'), 'D:\\x')
 })
 
 // ---- commit
