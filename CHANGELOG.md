@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+### Upgrading from 0.2.1
+- waechter asks more often, for example when one command creates a file and commits it. Run the commit or push as its own command.
+- A value of `writeCheck` or `entropyCheck` that waechter does not know (such as `false`) counts as a broken config now: it asks before every commit, push and file write until the value is fixed. `"off"`, `"ask"`, `"block"` and the German names are valid.
+- If your hook entry is `npx waechter`, replace it: that npm package is a different project. On Windows, replace `%USERPROFILE%` in the hook command with `$HOME`.
 
 ### Fixed
 - `git add … && git commit …` in one command was checked against the stage before the `add`, so a key in a file added there passed. The files that the `add` names are checked now as they are on disk, new ones included. If one of them does not exist yet, the command is unclear (deny in a public repo, ask otherwise): run the commit as its own command.

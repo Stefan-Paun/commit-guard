@@ -140,7 +140,7 @@ pattern:Twilio SID@docs/*.md
 With `writeCheck` set, the hook also looks at `Write`, `Edit`, `MultiEdit` and `NotebookEdit` calls and scans only the **new** content (for edits: each inserted text on its own) with the same patterns as the commit check, *before* the file is written.
 
 - Applies only to files inside a git repo that counts as public (`publicRepoPatterns`) and that are **not** git-ignored (`git check-ignore`), so a `.env` listed in `.gitignore` is fine. No repo or a private repo: nothing happens.
-- `writeCheck`: `"off"` (default), `"ask"` (Claude Code asks you), `"block"` (denied, Claude sees the reason). The older German names `"aus"`, `"warnen"` and `"blocken"` stay valid; versions before 0.2.2 know only those. Without the plugin you also have to add `Write|Edit|MultiEdit|NotebookEdit` to the hook matcher.
+- `writeCheck`: `"off"` (default), `"ask"` (Claude Code asks you), `"block"` (denied, Claude sees the reason). The older German names `"aus"`, `"warnen"` and `"blocken"` stay valid; versions before 0.3.0 know only those. Without the plugin you also have to add `Write|Edit|MultiEdit|NotebookEdit` to the hook matcher.
 - Skipped: obvious placeholders (`xxx`, `example`, `changeme`, `<...>`, long runs of one character), paths matching `writeCheckIgnorePaths` (regexes on the repo-relative path, e.g. test fixtures), lines containing `waechter:allow` (or `waechter:erlaubt`), binary content and content larger than `writeCheckMaxBytes` (default 1000000).
 - The message names the pattern and line; the value is never printed or logged, only masked (first 4 characters + length). It tells the agent to use an environment variable, a git-ignored file or the keychain instead.
 

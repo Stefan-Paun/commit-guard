@@ -105,7 +105,7 @@ Scheitert die Prüfung selbst, fragt der Wächter nach und nennt den Grund.
 Mit `writeCheck` prüft der Hook auch `Write`, `Edit`, `MultiEdit` und `NotebookEdit`, und zwar nur den **neuen** Inhalt (bei Änderungen jeden eingesetzten Text einzeln) mit denselben Mustern wie beim Commit, bevor die Datei geschrieben wird.
 
 - Greift nur für Dateien in einem Git-Repo, das als öffentlich gilt (`publicRepoPatterns`) und das **nicht** von git ignoriert ist (`git check-ignore`). Eine `.env` aus der `.gitignore` ist also erlaubt. Kein Repo oder privates Repo: nichts passiert.
-- `writeCheck`: `"off"` (Standard), `"ask"` (Rückfrage), `"block"` (verweigert, Claude sieht den Grund). Die älteren deutschen Namen `"aus"`, `"warnen"` und `"blocken"` gelten weiter; Versionen vor 0.2.2 kennen nur sie. Ohne das Plugin muss zusätzlich der Matcher des Hooks um `Write|Edit|MultiEdit|NotebookEdit` erweitert werden.
+- `writeCheck`: `"off"` (Standard), `"ask"` (Rückfrage), `"block"` (verweigert, Claude sieht den Grund). Die älteren deutschen Namen `"aus"`, `"warnen"` und `"blocken"` gelten weiter; Versionen vor 0.3.0 kennen nur sie. Ohne das Plugin muss zusätzlich der Matcher des Hooks um `Write|Edit|MultiEdit|NotebookEdit` erweitert werden.
 - Ausnahmen: offensichtliche Platzhalter (`xxx`, `example`, `changeme`, `<...>`, lange Folgen gleicher Zeichen), Pfade aus `writeCheckIgnorePaths` (Regex auf den Repo-relativen Pfad, z. B. Test-Fixtures), Zeilen mit `waechter:erlaubt`, Binärinhalt und Inhalt über `writeCheckMaxBytes` (Standard 1000000).
 - Die Meldung nennt Musterart und Zeile; der Wert wird nie ausgegeben oder protokolliert, nur maskiert (erste 4 Zeichen + Länge). Sie weist auf Umgebungsvariable, ignorierte Datei oder Schlüsselbund hin.
 
