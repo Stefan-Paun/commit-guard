@@ -286,6 +286,18 @@ test('commit/push in a directory that does not exist yet is unclear, not allowed
   assert.equal(run('cd sub && git push origin main', d), undefined)
 })
 
+test('commit/push in a repo that git init or git clone creates in the same command asks', () => {
+  const none = mkdtempSync(join(tmpdir(), 'waechter-none-')) // an ordinary folder outside of any repo
+  for (const cmd of ['git init && git add -A && git commit -m x', `git init -q .\ngit remote add origin ${PUBLIC}\ngit push -u origin main`, 'git clone https://host.invalid/x.git . && git push --all']) {
+    const v = run(cmd, none)
+    assert.equal(v?.decision, 'ask', cmd)
+    assert.match(v.reason, /does not exist yet.*own command/, cmd)
+  }
+  assert.equal(run('git init && npm install', none), undefined)
+  assert.equal(run('git commit -m x', none), undefined, 'git refuses by itself')
+  assert.equal(run('git init && git push origin main', mk(PUBLIC)), undefined, 'the repo is there already')
+})
+
 // ---- content that git treats as binary is still content
 test('commit: keys in files git calls binary are found (-diff, NUL byte, UTF-16)', () => {
   const utf16be = s => Buffer.from(s, 'utf16le').swap16()

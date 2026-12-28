@@ -716,6 +716,7 @@ export function check(input, config, info) {
   const hidden = [] // { by, ctx }: commands that get git push/commit as an argument, and the repo they run in
   const switches = [] // { ctx, target }: every `git switch`/`git checkout` so far, for a push that follows
   const settings = [] // `key=value`: what `git config` and `git remote` commands so far write, for a push or commit that follows
+  let createsRepo = false // a `git init` or `git clone` came before
 
   const ctxOf = (dir, g, assigns) => ({ ...gitContext(dir, g, assigns), configs: g.configs, env: gitEnv(assigns), config })
 
@@ -735,7 +736,8 @@ export function check(input, config, info) {
     if (dir === null) { unclear.push('the directory is unknown after a cd with a variable or "cd -"'); return }
     const ctx = ctxOf(dir, g, assigns)
     // Created earlier in the same command, or a typo (then the shell stays where it is): git cannot be asked about it now.
-    const missing = [ctx.dir, ctx.gitDir, ctx.workTree].find(p => p !== undefined && !existsSync(p))
+    const missing = [ctx.dir, ctx.gitDir, ctx.workTree].find(p => p !== undefined && !existsSync(p)) ??
+      (createsRepo && gitStr(ctx, ['rev-parse', '--git-dir']) === undefined ? `a repository in ${ctx.dir}` : undefined)
     if (missing !== undefined) { unclear.push(`${missing} does not exist yet, so git ${g.sub} there cannot be checked; run git ${g.sub} as its own command once it exists`); return }
     info?.seen?.push({ kind: `git ${g.sub}`, where: ctx })
     // the repo as it is, and with the config that earlier commands of the same line write; the stricter verdict counts
@@ -773,6 +775,10 @@ export function check(input, config, info) {
         if (target) switches.push({ ctx: ctxOf(dir, g, assigns), target })
         return
       }
+      case 'init':
+      case 'clone':
+        createsRepo = true
+        return
       case 'config':
       case 'remote':
         settings.push(...configChanges(g.sub, g.args).filter(c => SAFE_CONFIG.test(c)))
