@@ -693,7 +693,7 @@ function blindSpot(ctx, sub, createsRepo) {
   if (!canEnter(ctx.dir)) return `${ctx.dir} cannot be entered, so git ${sub} would run in another folder`
   if (gitStr(ctx, ['rev-parse', '--git-dir']) !== undefined) return undefined
   if (createsRepo) return notYet(`a repository in ${ctx.dir}`)
-  if (ctx.gitDir || repoAbove(ctx.dir)) return `git cannot read the repository in ${ctx.dir}, so git ${sub} there cannot be checked`
+  if (ctx.gitDir || repoAbove(ctx.dir)) return `git cannot read the repository in ${ctx.dir} (damaged, or owned by somebody else: see safe.directory), so git ${sub} there cannot be checked`
 }
 
 const SEVERITY = { deny: 2, ask: 1 }
