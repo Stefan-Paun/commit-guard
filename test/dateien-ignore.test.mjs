@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { scanDiff, scanText, check, parseIgnore, allowList, sensitiveFiles, SECRET_PATTERNS, DEFAULT_CONFIG } from '../waechter.mjs'
@@ -122,6 +122,48 @@ test('Ignore-Datei neu anlegen im öffentlichen Repo: ask; mit echtem Fund bleib
   assert.equal(check(bash(r.dir), cfg)?.decision, 'ask')
   const s = repo(PUB, [['.waechter-ignore', 'a/**\n'], ['src/k.txt', fake.aws]])
   assert.equal(check(bash(s.dir), cfg)?.decision, 'deny')
+})
+
+const lauf = (command, cwd) => check({ tool_name: 'Bash', tool_input: { command }, cwd }, cfg)
+test('Ignore-Datei geändert und git add im selben Befehl: fragt, obwohl sie noch nicht gestagt ist', () => {
+  const neu = repo(PUB, [], { commit: [['a.txt', 'x']] })
+  const alt = repo(PRIV, [], { commit: [['.waechter-ignore', 'a/**\n']] })
+  for (const r of [neu, alt]) {
+    r.put('.waechter-ignore', '**\n')
+    for (const c of ['git add .waechter-ignore && git commit -m x', 'git add -A; git commit -m x', 'cd . && git stage . && git commit -m x', 'git ls-files -mo | xargs git add && git commit -m x']) {
+      const v = lauf(c, r.dir)
+      assert.equal(v?.decision, 'ask', c)
+      assert.match(v.reason, /ignore list may change/, c)
+    }
+    // hier kommt sie nicht in den Commit
+    for (const c of ['git commit -m x', 'npm test && git commit -m x', 'git commit -m x && git add -A', 'git add -A && git status']) assert.equal(lauf(c, r.dir), undefined, c)
+  }
+  neu.put('k.txt', fake.aws)
+  neu.g('add', 'k.txt')
+  assert.equal(lauf('git add -A && git commit -m x', neu.dir)?.decision, 'deny', 'ein Fund blockt weiterhin')
+})
+test('Ignore-Datei unverändert: git add im selben Befehl fragt nicht', () => {
+  const r = repo(PUB, [], { commit: [['.waechter-ignore', '# Liste\na/**\n']] })
+  assert.equal(lauf('git add -A && git commit -m x', r.dir), undefined)
+  r.put('.waechter-ignore', '# Liste\r\na/**\r\n') // Zeilenenden wie unter Windows
+  assert.equal(lauf('git add -A && git commit -m x', r.dir), undefined)
+  assert.equal(lauf('git add -A && git commit -m x', repo(PUB, [], { commit: [['a.txt', 'x']] }).dir), undefined, 'gar keine Liste')
+})
+test('Ignore-Datei entsteht erst im selben Befehl: fragt, wenn der Befehl sie nennt; die Commit-Nachricht zählt nicht', () => {
+  const r = repo(PUB, [], { commit: [['.waechter-ignore', 'a/**\n'], ['regeln.txt', '**\n']] })
+  for (const c of ["echo '**' > .waechter-ignore && git add -A && git commit -m x", "echo '**' >> .waechter-ignore && git commit -am x", "cat > .waechter-ignore <<'EOF'\n**\nEOF\ngit add .\ngit commit -m x",
+    'git mv -f regeln.txt .waechter-ignore && git commit -m x', "bash -c 'cp regeln.txt .waechter-ignore; git commit -am x'", 'cp regeln.txt .waechter-ignore; git add -A; git commit -m "Liste: .waechter-ignore"'])
+    assert.match(lauf(c, r.dir)?.reason ?? '', /ignore list may change/, c)
+  for (const c of ['git commit -m "README erklärt .waechter-ignore"', 'git add -A && git commit -m "README erklärt .waechter-ignore"', "git add -A && git commit -m \"$(cat <<'EOF'\nREADME erklärt .waechter-ignore\nEOF\n)\"", 'cat .waechter-ignore'])
+    assert.equal(lauf(c, r.dir), undefined, c)
+})
+test('Symlink wird zur Datei: zählt als Änderung der Ignore-Datei und als sensible Datei', { skip: process.platform === 'win32' }, () => {
+  const r = repo(PUB, [], { commit: [['ziel.txt', 'x']] })
+  for (const n of ['.waechter-ignore', 'server.pem']) symlinkSync('ziel.txt', join(r.dir, n))
+  r.g('add', '-f', '.waechter-ignore', 'server.pem'); r.g('commit', '-q', '-m', 'links')
+  for (const n of ['.waechter-ignore', 'server.pem']) { rmSync(join(r.dir, n)); r.put(n, 'nur Text\n'); r.g('add', '-f', n) }
+  assert.match(check(bash(r.dir), cfg)?.reason ?? '', /ignore list changed/)
+  assert.match(check(bash(r.dir), sens)?.reason ?? '', /Sensitive file: server\.pem/)
 })
 
 test('hinzugefügte Zeile "++ b/<erlaubt>" schaltet den Dateinamen nicht um', () => {

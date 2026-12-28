@@ -420,7 +420,18 @@ const bracesUnclear = words => words.filter(t => BRACES.test(t)).map(t => `"${t}
 // --pathspec-from-file, also abbreviated: the paths are in a file or come from stdin
 const pathsFromFile = args => args.some(a => /^--pathspec-fr[a-z-]*(=|$)/.test(a.text))
 
-function checkCommit(args, repo, config) {
+/** Is the ignore file in the working tree another one than `committed` (its text in HEAD)? A `git add` would then stage it. */
+function ignoreFileEdited(ctx, committed) {
+  const plain = text => text.replace(/\r\n/g, '\n').trim()
+  try {
+    return plain(readFileSync(join(gitStr(ctx, ['rev-parse', '--show-toplevel']), IGNORE_FILE), 'utf8')) !== plain(committed)
+  } catch {
+    return false // there is none
+  }
+}
+
+/** `earlier`: what the rest of the command does to the ignore file before this commit: { stages, namesIgnoreFile }. */
+function checkCommit(args, repo, config, earlier = {}) {
   const opts = parseCommitArgs(args)
   if (pathsFromFile(args)) opts.all = true // scan every tracked file: a superset of what the list can name
   const ctx = repo.ctx
@@ -445,12 +456,13 @@ function checkCommit(args, repo, config) {
   }
   diff = readUtf16(diff)
   // Allow list comes from the committed version of the ignore file (an edit can only take effect after it was reviewed).
-  const ignoreText = git(ctx, ['show', `HEAD:${IGNORE_FILE}`])
-  const allow = allowList(config, typeof ignoreText === 'string' ? ignoreText : '')
+  const shown = git(ctx, ['show', `HEAD:${IGNORE_FILE}`])
+  const ignoreText = typeof shown === 'string' ? shown : ''
+  const allow = allowList(config, ignoreText)
   const findings = scanDiff(diff, config, repo.isPublic, allow)
-  let ignoreChanged = false
+  let ignoreNote = ''
   {
-    const nameArgs = ['--name-only', '-z', '--diff-filter=ACMR', '--no-ext-diff']
+    const nameArgs = ['--name-only', '-z', '--diff-filter=ACMRT', '--no-ext-diff']
     const names = new Set()
     const add = out => { if (typeof out === 'string') out.split('\0').filter(Boolean).forEach(n => names.add(n)) }
     const staged = git(ctx, ['diff', '--cached', ...nameArgs])
@@ -463,7 +475,9 @@ function checkCommit(args, repo, config) {
       add(more)
     }
     findings.push(...sensitiveFiles([...names], config, allow))
-    ignoreChanged = names.has(IGNORE_FILE)
+    if (names.has(IGNORE_FILE)) ignoreNote = `${IGNORE_FILE}: ignore list changed`
+    // earlier steps of the same command have not run yet, so the stage does not show what they do
+    else if (earlier.namesIgnoreFile || (earlier.stages && ignoreFileEdited(ctx, ignoreText))) ignoreNote = `${IGNORE_FILE}: ignore list may change in this command`
   }
   if (repo.isPublic) {
     for (const [what, name] of [['author', 'GIT_AUTHOR_IDENT'], ['committer', 'GIT_COMMITTER_IDENT']]) {
@@ -474,11 +488,11 @@ function checkCommit(args, repo, config) {
   }
   const entropy = entropyFindings(config, o => scanEntropyDiff(diff, o), allow)
   // Changes to the allow list and unreadable diffs never pass silently, and never harder than a question: the user decides.
-  const parts = [...findings, ...(unreadable ? ['could not read the diff, so its content is unchecked'] : []), ...(ignoreChanged ? [`${IGNORE_FILE}: ignore list changed`] : []), listed([...entropy.hard, ...entropy.soft])].filter(Boolean)
+  const parts = [...findings, unreadable ? 'could not read the diff, so its content is unchecked' : '', ignoreNote, listed([...entropy.hard, ...entropy.soft])].filter(Boolean)
   findings.push(...entropy.hard)
   if (!parts.length) return
   const text = `waechter: ${parts.join('; ')}`
-  const rule = !findings.length && unreadable ? 'diff-unlesbar' : findingRule(findings[0] ?? (ignoreChanged ? IGNORE_FILE : 'entropy'))
+  const rule = !findings.length && unreadable ? 'diff-unlesbar' : findingRule(findings[0] ?? (ignoreNote ? IGNORE_FILE : 'entropy'))
   if (!findings.length) return { decision: 'ask', rule, reason: `${text}. Commit anyway?` }
   return repo.isPublic
     ? { decision: 'deny', rule, reason: `${text}. Public repo, commit blocked.` }
@@ -724,6 +738,7 @@ export function check(input, config, info) {
   const switches = [] // { ctx, target }: every `git switch`/`git checkout` so far, for a push that follows
   const settings = [] // `key=value`: what `git config` and `git remote` commands so far write, for a push or commit that follows
   let createsRepo = false // a `git init` or `git clone` came before
+  let stages = false // a `git add` came before
 
   const ctxOf = (dir, g, assigns) => ({ ...gitContext(dir, g, assigns), configs: g.configs, env: gitEnv(assigns), config })
 
@@ -764,7 +779,9 @@ export function check(input, config, info) {
     } else {
       const ca = parseCommitArgs(g.args)
       unclear.push(...ca.unclear, ...bracesUnclear(ca.paths))
-      for (const state of states) { const repo = repoInfo(state, config); found.push(repo && checkCommit(g.args, repo, config)) }
+      const mentions = text => text.split(IGNORE_FILE).length
+      const earlier = { stages, namesIgnoreFile: mentions(command) > mentions(textOf(g.args)) } // a commit message may name the file
+      for (const state of states) { const repo = repoInfo(state, config); found.push(repo && checkCommit(g.args, repo, config, earlier)) }
     }
     for (const v of found) if (v) verdicts.push({ ...v, kind: `git ${g.sub}`, where: ctx })
   }
@@ -788,6 +805,11 @@ export function check(input, config, info) {
       case 'init':
       case 'clone':
         createsRepo = true
+        return
+      case 'add':
+      case 'stage':
+      case 'update-index':
+        stages = true
         return
       case 'config':
       case 'remote':

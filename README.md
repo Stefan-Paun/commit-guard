@@ -93,7 +93,7 @@ Fixtures with fake keys would block you again and again. Two ways to make except
 - `allowPaths` in the config: list of regexes on the repo-relative path; findings in matching files are ignored.
 - `.waechter-ignore` in the repo root, one entry per line: a glob (`test/fixtures/**`; `**` any depth, `*` one folder, without `/` it matches in every folder) or `pattern:<Name>@<glob>` for one pattern only (`pattern:Twilio SID@docs/*.md`; the entropy check is called `High entropy`). `#` starts a comment.
 
-Safety: only the **committed** version of `.waechter-ignore` counts, and a commit that adds or changes it always asks (`ignore list changed`), so Claude cannot silence waechter unnoticed.
+Safety: only the **committed** version of `.waechter-ignore` counts, and a `git commit` that adds or changes it asks first (`ignore list changed`). If `git add` runs in the same command, waechter compares the file itself and asks as well (`ignore list may change`); so it does when the command names the file anywhere outside the commit message. It does not see a step of the same command that changes the file without naming it (a script, `git stash pop`), nor a list that comes in with `git merge`, `git pull`, `git cherry-pick` or `git rebase`. `git log -- .waechter-ignore` shows when the list was changed.
 
 ```
 # .waechter-ignore
