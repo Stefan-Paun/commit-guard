@@ -8,7 +8,7 @@ import { join, dirname, resolve, relative, basename, isAbsolute, sep } from 'nod
 import { parseShell, trackDirs } from './shell.mjs'
 import { parseGit, parseAddArgs, parseCommitArgs, parsePushArgs, parseRefspec, refNames, stripHeads, gitContext, resolveFrom, BRACES } from './gitargs.mjs'
 import { fileURLToPath } from 'node:url'
-import { scanEntropyDiff, scanEntropyText, isGeneratedFile, entropyOptions, ENTROPY_DEFAULTS } from './entropy.mjs'
+import { scanEntropyDiff, scanEntropyText, isGeneratedFile, entropyOptions, mask, ENTROPY_DEFAULTS } from './entropy.mjs'
 import { makeEntry, writeEntry, NO_REPO } from './audit.mjs'
 
 // Built-in secret patterns (checked on added diff lines only)
@@ -37,6 +37,11 @@ export const SENSITIVE_FILE_DEFAULTS = [
 
 export const IGNORE_FILE = '.waechter-ignore'
 
+// Values of writeCheck and entropyCheck. The German names are the older ones and stay valid.
+const LEVELS = { off: 'off', ask: 'ask', block: 'block', aus: 'off', warnen: 'ask', blocken: 'block' }
+/** 'off', 'ask' or 'block'; a key that is not set is off, any other value gives undefined. */
+export const levelOf = value => (value === undefined ? 'off' : typeof value === 'string' && Object.hasOwn(LEVELS, value) ? LEVELS[value] : undefined)
+
 export const DEFAULT_CONFIG = {
   publicRepoPatterns: [], // regexes matched against the origin URL; matches get strict mode (deny)
   alwaysAskRepoPatterns: [], // regexes; every push to a matching remote asks first
@@ -50,10 +55,10 @@ export const DEFAULT_CONFIG = {
   skipScanPaths: [], // git globs (e.g. "**/package-lock.json", "**/*.min.js") excluded from the commit scan; opt-in, default scans everything
   sensitiveFilePatterns: [], // regexes on staged file names (.env, id_rsa, *.pem ...); "default" = recommended list; [] = off
   allowPaths: [], // regexes on the repo-relative path: findings in matching files are ignored (see also .waechter-ignore)
-  writeCheck: 'aus', // Write/Edit check in public repos: 'aus' | 'warnen' (ask) | 'blocken' (deny)
+  writeCheck: 'off', // Write/Edit check in public repos: 'off' | 'ask' | 'block' (deny)
   writeCheckIgnorePaths: [], // regexes on the repo-relative path (test fixtures etc.) that are never checked
   writeCheckMaxBytes: 1000000, // larger new content is skipped
-  entropyCheck: 'aus', // unknown secrets by entropy (commit, and Write/Edit when writeCheck is on): 'aus' | 'warnen' (ask) | 'blocken'
+  entropyCheck: 'off', // unknown secrets by entropy (commit, and Write/Edit when writeCheck is on): 'off' | 'ask' | 'block'
   entropyIgnorePaths: [], // regexes on the repo-relative path skipped by the entropy check (lockfiles and *.min.js are always skipped)
   entropyHexThreshold: ENTROPY_DEFAULTS.hexThreshold, // bits per character for hex strings
   entropyBase64Threshold: ENTROPY_DEFAULTS.base64Threshold, // bits per character for base64 strings of 64+ characters (scaled for shorter ones)
@@ -81,7 +86,7 @@ export function loadConfig(path) {
     // the messages never quote the file: it may hold private patterns (addresses, phone numbers)
     try { own = JSON.parse(readText(p)) } catch (e) { throw new ConfigError(p, e instanceof SyntaxError ? 'not valid JSON' : `not readable (${e.code ?? e.name})`) }
     if (own === null || typeof own !== 'object' || Array.isArray(own)) throw new ConfigError(p, 'must be a JSON object')
-    const problem = regexProblem(own)
+    const problem = configProblem(own)
     if (problem) throw new ConfigError(p, problem)
     return { ...DEFAULT_CONFIG, ...own }
   }
@@ -95,12 +100,22 @@ export class ConfigError extends Error {
   }
 }
 
-const REGEX_FIELDS = ['publicRepoPatterns', 'alwaysAskRepoPatterns', 'privateEmailPatterns', 'privatePathPatterns', 'phonePatterns',
+export const REGEX_LISTS = ['publicRepoPatterns', 'alwaysAskRepoPatterns', 'privateEmailPatterns', 'privatePathPatterns', 'phonePatterns',
   'sensitiveFilePatterns', 'allowPaths', 'writeCheckIgnorePaths', 'entropyIgnorePaths']
+export const STRING_LISTS = ['blockedBranches', 'skipScanPaths']
+export const LEVEL_FIELDS = ['writeCheck', 'entropyCheck']
+export const LEVEL_NAMES = '"off", "ask" or "block"'
 
-/** First field whose regexes cannot be used, as text without the pattern itself; undefined if all are fine. */
-function regexProblem(config) {
-  for (const key of [...REGEX_FIELDS, 'requiredEmailPattern']) {
+/**
+ * First field whose value would break a check or silently change it, as text without the value itself; undefined if there is none.
+ * A wrong number or switch only falls back to the default or the stricter side: `waechter doctor` reports those (setup.mjs, validateConfig).
+ */
+function configProblem(config) {
+  for (const key of LEVEL_FIELDS) if (levelOf(config[key]) === undefined) return `${key} must be ${LEVEL_NAMES}`
+  for (const key of STRING_LISTS) {
+    if (config[key] !== undefined && !(Array.isArray(config[key]) && config[key].every(s => typeof s === 'string'))) return `${key} must be a list of strings`
+  }
+  for (const key of [...REGEX_LISTS, 'requiredEmailPattern']) {
     const value = config[key]
     if (value === undefined || (key === 'sensitiveFilePatterns' && value === 'default')) continue
     const single = key === 'requiredEmailPattern'
@@ -216,29 +231,29 @@ export function scanText(text, patterns) {
       const all = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g')
       for (const m of line.matchAll(all)) {
         if (!m[0] || isPlaceholder(m[0])) continue
-        findings.push({ kind, line: i + 1, masked: `${m[0].slice(0, 4)}… (${m[0].length} Zeichen)` })
+        findings.push({ kind, line: i + 1, masked: mask(m[0]) })
       }
     }
   }
   return findings
 }
 
-const ENTROPY_MODES = new Set(['warnen', 'blocken'])
 const MAX_LISTED = 10
 
 /**
- * Entropy findings as { hard, soft } message lists. hard = after a secret name with entropyCheck 'blocken'
+ * Entropy findings as { hard, soft } message lists. hard = after a secret name with entropyCheck 'block'
  * (treated like a fixed pattern); soft = everything else (only ever asks). Empty when the check is off.
  */
 function entropyFindings(config, scan, allow = []) {
   const out = { hard: [], soft: [] }
-  if (!ENTROPY_MODES.has(config.entropyCheck)) return out
+  const level = levelOf(config.entropyCheck)
+  if (level !== 'ask' && level !== 'block') return out
   const ignorePaths = rx(config.entropyIgnorePaths ?? [])
   const ignore = file => isGeneratedFile(file) || ignorePaths.some(r => r.test(file)) || isAllowed(allow, 'High entropy', file)
   for (const f of scan({ ignore, allowMarks: ALLOW_MARKS, ...entropyOptions(config) })) {
-    const where = f.file ? `${f.file}:${f.line}` : `Zeile ${f.line}`
+    const where = f.file ? `${f.file}:${f.line}` : `line ${f.line}`
     const text = `${f.strong ? 'possible secret (high entropy)' : 'random-looking string (hint)'} in ${where} (${f.masked})`
-    const list = f.strong && config.entropyCheck === 'blocken' ? out.hard : out.soft
+    const list = f.strong && level === 'block' ? out.hard : out.soft
     if (!list.includes(text)) list.push(text)
   }
   return out
@@ -429,7 +444,7 @@ function findingRule(finding) {
   if (/ does not match /.test(finding)) return 'identitaet'
   if (finding.startsWith('Sensitive file')) return 'sensible-datei'
   if (finding === IGNORE_FILE) return 'ausnahmeliste'
-  if (/entropy/.test(finding)) return 'entropie'
+  if (/^(possible secret \(high entropy\)|entropy$)/.test(finding)) return 'entropie' // not a file that has the word in its name
   return 'geheimnis'
 }
 
@@ -783,11 +798,11 @@ function isIgnored(ctx, abs) {
   return git(ctx, ['check-ignore', '-q', '--', abs]) === ''
 }
 
-const WRITE_HINT = 'Stattdessen: Wert aus einer Umgebungsvariable oder dem Schlüsselbund lesen, oder in eine von git ignorierte Datei (z. B. .env in .gitignore) schreiben. Bewusst erlaubte Zeilen mit "waechter:erlaubt" markieren.'
+const WRITE_HINT = 'Instead, read the value from an environment variable or the keychain, or write it to a file that git ignores (such as a .env that .gitignore lists). Mark a line that is meant to stay with "waechter:allow".'
 
 function checkWrite(input, config, info) {
-  const mode = config.writeCheck
-  if (mode === 'aus' || mode === undefined) return
+  const level = levelOf(config.writeCheck)
+  if (level === 'off') return
   const pieces = newContents(input)
   if (!pieces?.length) return
   const t = input.tool_input ?? {}
@@ -812,13 +827,13 @@ function checkWrite(input, config, info) {
   const patterns = buildPatterns(config, true)
   const findings = []
   const checked = pieces.filter(text => text.length <= max && !text.includes('\0'))
-  for (const text of checked) findings.push(...scanText(text, patterns).map(f => `${f.kind}, Zeile ${f.line} (${f.masked})`))
+  for (const text of checked) findings.push(...scanText(text, patterns).map(f => `${f.kind}, line ${f.line} (${f.masked})`))
   const entropy = entropyFindings(config, o => (o.ignore(rel) ? [] : checked.flatMap(text => scanEntropyText(text, o))))
   findings.push(...entropy.hard)
   if (!findings.length && !entropy.soft.length) return
   if (isIgnored({ dir: repo.top, config }, realAbs)) return // ignored by git: never lands in the repo (errors count as not ignored)
-  const reason = `waechter: ${rel} liegt in einem öffentlichen Repo und würde enthalten: ${[...findings.slice(0, findings.length - entropy.hard.length), listed([...entropy.hard, ...entropy.soft])].filter(Boolean).join('; ')}. ${WRITE_HINT}`
-  return { decision: mode === 'blocken' && findings.length ? 'deny' : 'ask', rule: 'schreibpruefung', kind: input.tool_name, where: { dir: repo.top, top: repo.top }, reason }
+  const reason = `waechter: ${rel} is in a public repo and would contain: ${[...findings.slice(0, findings.length - entropy.hard.length), listed([...entropy.hard, ...entropy.soft])].filter(Boolean).join('; ')}. ${WRITE_HINT}`
+  return { decision: level === 'block' && findings.length ? 'deny' : 'ask', rule: 'schreibpruefung', kind: input.tool_name, where: { dir: repo.top, top: repo.top }, reason }
 }
 
 // Programs that only print or search text: `echo "git push"` is not a git call.
@@ -1105,15 +1120,16 @@ function runHook() {
   let verdict, config
   const info = { seen: [] }
   try {
-    const input = JSON.parse(readFileSync(0, 'utf8'))
+    let input
+    try { input = JSON.parse(readFileSync(0, 'utf8')) } catch { throw new Error('the tool call on stdin is not valid JSON') } // the original message quotes it
     let broken
     try { config = loadConfig() } catch (e) {
       if (!(e instanceof ConfigError)) throw e
       broken = e.message
     }
     verdict = broken ? checkWithoutConfig(input, broken) : check(input, config, info)
-  } catch {
-    verdict = { decision: 'ask', rule: 'pruefung-fehlgeschlagen', kind: 'hook', reason: 'waechter: check failed, please decide yourself.' }
+  } catch (e) {
+    verdict = { decision: 'ask', rule: 'pruefung-fehlgeschlagen', kind: 'hook', reason: `waechter: check failed (${String(e?.message ?? e).split('\n')[0].slice(0, 200)}), please decide yourself.` }
   }
   if (verdict) {
     process.stdout.write(JSON.stringify({

@@ -5,6 +5,10 @@
 ### Fixed
 - `git add … && git commit …` in one command was checked against the stage before the `add`, so a key in a file added there passed. The files that the `add` names are checked now as they are on disk, new ones included. If one of them does not exist yet, the command is unclear (deny in a public repo, ask otherwise): run the commit as its own command.
 - The commit message was not checked. It is now, for the same patterns as the content (`-m`, `--trailer` and `-F` with a file that exists already).
+- An unknown value of `writeCheck` or `entropyCheck` switched the check on or off without a word (`"writeCheck": "off"` turned it on, `"entropyCheck": "block"` left it off). `"off"`, `"ask"` and `"block"` are valid now, next to the German names `"aus"`, `"warnen"` and `"blocken"`; anything else counts as a broken config, and so does a text where `skipScanPaths` or `blockedBranches` needs a list.
+- If the check itself fails, the question names the cause.
+- The messages of the write check are in English like all others. `waechter init` and its help name the English options first (`--target`, `--dry-run`, `--yes`, `--remove`); the German ones stay valid.
+- Audit log: a key found in a file such as `entropy.mjs` was logged under the rule `entropie` instead of `geheimnis`.
 - With `skipScanPaths` set, a commit from a subfolder scanned only that subfolder; `diff.relative=true` in the git config had the same effect. The whole index is scanned now, and the globs count from the top of the repo.
 - `skipScanPaths` entries such as `/dist/**` or an empty string switched the content scan off silently. A leading slash now means the top of the repo, empty entries are ignored, and `waechter doctor` reports entries that are empty or point outside the repo.
 - Files that git treats as binary (a NUL byte, UTF-16, `-diff` or `binary` in `.gitattributes`) were committed unchecked and without a message. They are scanned now, UTF-16 included, and count towards `maxDiffMegabytes`: a commit with very large binary files asks, unless `skipScanPaths` names them.

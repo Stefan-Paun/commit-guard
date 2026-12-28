@@ -157,7 +157,8 @@ test('validateConfig: sensitiveFilePatterns and allowPaths', () => {
 
 test('validateConfig: entropy fields', () => {
   assert.deepEqual(validateConfig({ entropyCheck: 'warnen', entropyIgnorePaths: ['^a/'], entropyHexThreshold: 3, entropyMinLength: 20 }), { errors: [], warnings: [] })
-  assert.match(validateConfig({ entropyCheck: 'an' }).errors[0], /^entropyCheck: must be one of/)
+  assert.deepEqual(validateConfig({ entropyCheck: 'block', writeCheck: 'off' }).errors, [])
+  for (const value of ['an', true, null]) assert.match(validateConfig({ entropyCheck: value }).errors[0], /^entropyCheck: must be "off", "ask" or "block"/)
   assert.match(validateConfig({ entropyIgnorePaths: ['('] }).errors[0], /invalid regex/)
   assert.match(validateConfig({ entropyHintLength: '32' }).errors[0], /positive number/)
 })

@@ -2,7 +2,7 @@
 // Claude Code settings object, removing it again, a small line diff and config validation.
 // No file system access here, so everything is testable with plain objects.
 import { posix } from 'node:path'
-import { DEFAULT_CONFIG, skipGlob } from './waechter.mjs'
+import { DEFAULT_CONFIG, skipGlob, levelOf, REGEX_LISTS, STRING_LISTS, LEVEL_FIELDS, LEVEL_NAMES } from './waechter.mjs'
 
 export const DEFAULT_MATCHER = 'Bash'
 export const WRITE_MATCHER = 'Bash|Write|Edit|MultiEdit|NotebookEdit'
@@ -142,9 +142,6 @@ export function lineDiff(before, after) {
 
 // Expected type per config key. Unknown keys are reported as warnings, not errors,
 // so a config written for a newer waechter still passes.
-const REGEX_LISTS = ['publicRepoPatterns', 'alwaysAskRepoPatterns', 'privateEmailPatterns', 'privatePathPatterns', 'phonePatterns', 'writeCheckIgnorePaths', 'sensitiveFilePatterns', 'allowPaths', 'entropyIgnorePaths']
-const STRING_LISTS = ['blockedBranches', 'skipScanPaths']
-const WRITE_CHECK = ['aus', 'warnen', 'blocken'] // same values for writeCheck and entropyCheck
 const POSITIVE_NUMBERS = ['maxDiffMegabytes', 'writeCheckMaxBytes', 'entropyHexThreshold', 'entropyBase64Threshold', 'entropyMinLength', 'entropyHintLength', 'auditMaxBytes']
 const BOOLEANS = ['blockForcePush', 'auditLog', 'auditAllowed', 'auditFullPath']
 
@@ -179,8 +176,8 @@ export function validateConfig(config) {
       else try { new RegExp(value, 'i') } catch (e) { errors.push(`requiredEmailPattern: invalid regex (${e.message})`) }
     } else if (POSITIVE_NUMBERS.includes(key)) {
       if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) errors.push(`${key}: must be a positive number`)
-    } else if (key === 'writeCheck' || key === 'entropyCheck') {
-      if (!WRITE_CHECK.includes(value)) errors.push(`${key}: must be one of ${WRITE_CHECK.map(v => `"${v}"`).join(', ')}`)
+    } else if (LEVEL_FIELDS.includes(key)) {
+      if (levelOf(value) === undefined) errors.push(`${key}: must be ${LEVEL_NAMES}`)
     } else if (!(key in DEFAULT_CONFIG)) {
       warnings.push(`${key}: unknown field (typo? it is ignored)`)
     }

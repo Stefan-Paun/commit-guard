@@ -144,7 +144,8 @@ export function lineCandidates(line, opts = {}) {
   return out
 }
 
-export const mask = value => `${value.slice(0, 4)}… (${value.length} Zeichen)`
+/** All that messages ever show of a value. */
+export const mask = value => `${value.slice(0, 4)}… (${value.length} characters)`
 
 /** Could this be a line inside a PEM block? Empty, a known header, or one base64 word (quoted, commented or joined with +). */
 function pemLike(text) {

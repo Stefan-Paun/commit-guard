@@ -50,7 +50,7 @@ test('init without --ja and without a terminal writes nothing', () => {
   const home = temp()
   const r = run(['init'], home)
   assert.equal(r.code, 1)
-  assert.match(r.out, /Nothing was written\. Run again with --ja/)
+  assert.match(r.out, /Nothing was written\. Run again with --yes/)
   assert.deepEqual(files(home), [])
 })
 
@@ -136,8 +136,13 @@ test('without a subcommand waechter still runs as the hook', () => {
   const ls = run([], home, {}, JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: home }))
   assert.equal(ls.code, 0)
   assert.equal(ls.out, '')
-  const broken = run([], home, {}, 'not json')
-  assert.equal(JSON.parse(broken.out).hookSpecificOutput.permissionDecision, 'ask')
+  // an error in the check asks, and says what went wrong
+  for (const [input, reason] of [['key=abc', /check failed \(the tool call on stdin is not valid JSON\)/], [JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cd x' }, cwd: 5 }), /check failed \(.+\)/]]) {
+    const { permissionDecision, permissionDecisionReason } = JSON.parse(run([], home, {}, input).out).hookSpecificOutput
+    assert.equal(permissionDecision, 'ask')
+    assert.match(permissionDecisionReason, reason)
+    assert.doesNotMatch(permissionDecisionReason, /abc/)
+  }
 })
 
 test('help, unknown command and bad options', () => {
@@ -240,8 +245,10 @@ test('doctor finds a matcher that does not cover Bash, and warns about writeChec
   const { ziel, cfg } = installed()
   writeFileSync(join(ziel, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: hookCommand(SCRIPT) }] }] } }))
   assert.equal(status(doctor({ ziel, config: cfg }), 'hook'), 'fail')
-  const w = installed(undefined, { writeCheck: 'warnen' })
-  assert.equal(status(doctor({ ziel: w.ziel, config: w.cfg }), 'matcher'), 'warn')
+  for (const [level, expected] of [['ask', 'warn'], ['blocken', 'warn'], ['off', undefined]]) {
+    const w = installed(undefined, { writeCheck: level })
+    assert.equal(status(doctor({ ziel: w.ziel, config: w.cfg }), 'matcher'), expected, level)
+  }
 })
 
 test('doctor finds a script path that does not exist', () => {

@@ -220,7 +220,7 @@ test('the value never appears in a finding, only 4 characters and the length', (
   const [f] = scanEntropyText(`a\n${line}`)
   assert.deepEqual(Object.keys(f).sort(), ['line', 'masked', 'strong'])
   assert.equal(f.line, 2)
-  assert.equal(f.masked, `${value.slice(0, 4)}… (${value.length} Zeichen)`)
+  assert.equal(f.masked, `${value.slice(0, 4)}… (${value.length} characters)`)
   assert.ok(!JSON.stringify(f).includes(value.slice(4)))
 })
 

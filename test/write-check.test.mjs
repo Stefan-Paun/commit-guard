@@ -26,10 +26,10 @@ test('public repo: secret in Write is denied, with kind, line and masked value',
   const d = pub()
   const v = check(write(d, 'a.js', `x\nconst k = "${KEY}"\n`), cfg())
   assert.equal(v.decision, 'deny')
-  assert.match(v.reason, /AWS access key, Zeile 2/)
-  assert.match(v.reason, /AKIA… \(20 Zeichen\)/)
+  assert.match(v.reason, /a\.js is in a public repo.*AWS access key, line 2/)
+  assert.match(v.reason, /AKIA… \(20 characters\)/)
   assert.ok(!v.reason.includes(KEY))
-  assert.match(v.reason, /Umgebungsvariable/)
+  assert.match(v.reason, /environment variable/)
 })
 test('private repo, no repo, unknown file outside: nothing happens', () => {
   assert.equal(check(write(repo('git@github.com:example/private.git'), 'a.js', KEY), cfg()), undefined)
@@ -76,9 +76,9 @@ test('Edit checks only the inserted text, MultiEdit each edit', () => {
   const edit = { tool_name: 'Edit', cwd: d, tool_input: { file_path: 'a.js', old_string: KEY, new_string: 'process.env.KEY' } }
   assert.equal(check(edit, cfg()), undefined)
   edit.tool_input.new_string = 'k=' + GH
-  assert.match(check(edit, cfg()).reason, /GitHub token, Zeile 1/)
+  assert.match(check(edit, cfg()).reason, /GitHub token, line 1/)
   const multi = { tool_name: 'MultiEdit', cwd: d, tool_input: { file_path: 'a.js', edits: [{ old_string: 'a', new_string: 'ok' }, { old_string: 'b', new_string: '\n' + KEY }] } }
-  assert.match(check(multi, cfg()).reason, /Zeile 2/)
+  assert.match(check(multi, cfg()).reason, /line 2/)
   assert.equal(check({ tool_name: 'NotebookEdit', cwd: d, tool_input: { notebook_path: 'n.ipynb', new_source: KEY } }, cfg())?.decision, 'deny')
 })
 test('tolerant against missing fields', () => {
@@ -88,13 +88,15 @@ test('tolerant against missing fields', () => {
       assert.equal(check({ tool_name, cwd: d, tool_input: ti }, cfg()), undefined)
   assert.equal(check({ tool_name: 'Read', cwd: d, tool_input: { file_path: 'a', content: KEY } }, cfg()), undefined)
 })
-test('three levels of writeCheck; default is off', () => {
+test('three levels of writeCheck, with the older German names; default is off', () => {
   const d = pub()
   const c = write(d, 'a.js', KEY)
-  assert.equal(check(c, cfg({ writeCheck: 'aus' })), undefined)
-  assert.equal(check(c, cfg({ writeCheck: 'warnen' }))?.decision, 'ask')
-  assert.equal(check(c, cfg({ writeCheck: 'blocken' }))?.decision, 'deny')
-  assert.equal(DEFAULT_CONFIG.writeCheck, 'aus')
+  for (const [level, decision] of [['off', undefined], ['ask', 'ask'], ['block', 'deny'], ['aus', undefined], ['warnen', 'ask'], ['blocken', 'deny']]) {
+    assert.equal(check(c, cfg({ writeCheck: level }))?.decision, decision, level)
+    const token = write(d, 'b.js', `const token = "${GH.slice(4)}"`) // no known format: only the entropy check sees it
+    assert.equal(check(token, cfg({ entropyCheck: level }))?.decision, decision, `entropyCheck ${level}`)
+  }
+  assert.equal(DEFAULT_CONFIG.writeCheck, 'off')
   assert.equal(check(c, { ...DEFAULT_CONFIG, publicRepoPatterns: ['example/public'] }), undefined)
 })
 test('same patterns as commit: configured email and private path', () => {
