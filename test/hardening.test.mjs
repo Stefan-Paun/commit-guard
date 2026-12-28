@@ -46,6 +46,15 @@ test('-c core.hooksPath / -c diff.external from the command are not passed on ei
   run(`git -c diff.external=${script} -c core.hooksPath=${root} commit -a -m x`, dir)
   assert.equal(existsSync(m), false)
 })
+test('-c remote.<name>.uploadpack from the command does not start a program when an object is missing', { skip: !posix }, () => {
+  const { dir } = mk()
+  const m = marker('uploadpack')
+  const script = join(root, 'up.sh')
+  writeFileSync(script, `#!/bin/sh\ntouch ${m}\n`)
+  chmodSync(script, 0o755)
+  run(`git -c remote.x.promisor=true -c remote.x.url=${dir} -c remote.x.uploadpack=${script} push origin ${'1'.repeat(40)}:refs/heads/x`, dir)
+  assert.equal(existsSync(m), false)
+})
 test('core.fsmonitor and diff.external in the repo config do not run code either', { skip: !posix }, () => {
   const { dir, g } = mk()
   const m1 = marker('cfg-fsmonitor')

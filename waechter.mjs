@@ -249,7 +249,8 @@ const tooBig = config => ({ decision: 'ask', rule: 'diff-zu-gross', reason: `wae
 const GIT_ENV = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL'])
 
 // Keys of `git -c key=value` that are passed on to waechter's own git calls (identity, URL rewriting, push target).
-const SAFE_CONFIG = /^((user|author|committer|url|remote|branch)\.|push\.default=)/i
+// Of remote.* only these: uploadpack and others start programs.
+const SAFE_CONFIG = /^((user|author|committer|url|branch)\.|push\.default=|remote\.(pushDefault|.+\.(url|pushurl|push|mirror))(=|$))/i
 // Set in every own git call: no fsmonitor command, no hooks, no signature program, diffs cover the whole repo and not only the current folder.
 const HARDEN = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotepath=off', '-c', 'diff.relative=false', '-c', 'log.showSignature=false']
 // Environment variables that make git start other programs or add config; removed for own git calls.
