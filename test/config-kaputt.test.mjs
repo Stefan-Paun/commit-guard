@@ -52,6 +52,17 @@ for (const [name, [inhalt, grund]] of Object.entries(KAPUTT)) {
   })
 }
 
+test('Werte, die eine Prüfung still aus- oder umschalten würden, gelten als kaputte Config', () => {
+  const d = repo()
+  for (const [werte, grund] of [[{ entropyCheck: 'an' }, /entropyCheck must be "off", "ask" or "block"/], [{ entropyCheck: true }, /entropyCheck must be/], [{ writeCheck: false }, /writeCheck must be/],
+    [{ skipScanPaths: 'dist/**' }, /skipScanPaths must be a list of strings/], [{ blockedBranches: 'main' }, /blockedBranches must be a list/]]) {
+    const r = lauf(JSON.stringify(werte), 'git commit -m x', d)
+    assert.equal(r.permissionDecision, 'ask', JSON.stringify(werte))
+    assert.match(r.permissionDecisionReason, grund)
+  }
+  for (const werte of [{ entropyCheck: 'block', writeCheck: 'off' }, { entropyCheck: 'aus', writeCheck: 'warnen' }, { blockedBranches: ['x'], skipScanPaths: [] }]) assert.equal(lauf(JSON.stringify(werte), 'git commit -m x', d).permissionDecision, undefined, JSON.stringify(werte))
+})
+
 test('kaputte Config: auch versteckte und umbenannte Pushes fragen', () => {
   const d = repo()
   g(d, 'config', 'alias.hoch', 'push')
@@ -67,6 +78,18 @@ test('kaputte Config: Schreiben fragt, eingebaute Muster blocken weiter', () => 
   assert.ok(['ask', 'deny'].includes(r.permissionDecision))
   assert.match(r.permissionDecisionReason, /AWS/)
   assert.match(r.permissionDecisionReason, /not valid JSON/)
+})
+
+test('Config mit BOM oder in UTF-16 (Windows-Editor, PowerShell 5.1) ist nicht kaputt, ihre Regeln gelten', () => {
+  const d = repo()
+  const text = JSON.stringify({ publicRepoPatterns: ['example/repo'], blockedBranches: ['main'] })
+  for (const [name, inhalt] of [['UTF-8 mit BOM', '\ufeff' + text], ['UTF-16', Buffer.from('\ufeff' + text, 'utf16le')]]) {
+    assert.equal(lauf(inhalt, 'ls', d).permissionDecision, undefined, name)
+    const r = lauf(inhalt, 'git push origin main', d)
+    assert.equal(r.permissionDecision, 'deny', name)
+    assert.match(r.permissionDecisionReason, /blocked list/, name)
+  }
+  assert.match(lauf('\ufeff{kaputt', 'git push origin main', d).permissionDecisionReason, /not valid JSON/)
 })
 
 test('heile Config: nichts ändert sich', () => {

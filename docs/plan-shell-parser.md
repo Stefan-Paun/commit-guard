@@ -1,5 +1,8 @@
 # Plan: shell parser instead of regex
 
+> Kept as history: this is the plan for 0.2.0, not a description of the current state. The parser has learned more
+> since then (git aliases from the config and `find -exec`, for example); the [README](../README.md) says what it does today.
+
 ## Goal
 Replace the regex `git\s+(?:-C\s+\S+\s+)?(push|commit)` with a small dependency-free
 shell tokenizer plus git argument parsing, so quoting, wrappers, nesting, global git
@@ -28,6 +31,6 @@ no alias resolution from repo config (only `-c alias.*` is flagged as unclear).
 
 ## Status
 All five stages are done: `shell.mjs`, `gitargs.mjs`, integration in `waechter.mjs`,
-`blockForcePush`, CI workflow, READMEs, `CHANGELOG.md`. Known limits: no alias resolution
+`blockForcePush`, CI workflow, READMEs, `CHANGELOG.md`. Known limits at the time: no alias resolution
 from repo config, no `find -exec`/`parallel`, heredoc bodies with unquoted delimiter are only
 searched for `$( )`/backticks, `cd` in pipelines is treated like a normal `cd`.

@@ -14,7 +14,7 @@ export const DEFAULT_MAX_BYTES = 1000000
 export const FIELDS = ['zeit', 'entscheidung', 'regel', 'repo', 'befehl']
 export const DECISIONS = { deny: 'geblockt', ask: 'gewarnt', allow: 'erlaubt' }
 export const RULES = new Set([
-  'geheimnis', 'entropie', 'sensible-datei', 'ausnahmeliste', 'private-email', 'telefonnummer', 'privater-pfad', 'identitaet', 'diff-zu-gross',
+  'geheimnis', 'entropie', 'sensible-datei', 'ausnahmeliste', 'private-email', 'telefonnummer', 'privater-pfad', 'identitaet', 'diff-zu-gross', 'diff-unlesbar',
   'all-mirror', 'wildcard-refspec', 'gesperrter-branch', 'force-push', 'push-unlesbar', 'push-identitaet', 'immer-fragen',
   'schreibpruefung', 'verstecktes-git', 'unklarer-befehl', 'pruefung-fehlgeschlagen', 'keine', 'sonstiges',
 ])

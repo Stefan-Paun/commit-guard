@@ -46,7 +46,7 @@ function staged(remote, files) {
 const commit = (dir, config) => check({ tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd: dir }, config)
 
 test('default is off: an unknown secret passes as before', () => {
-  assert.equal(DEFAULT_CONFIG.entropyCheck, 'aus')
+  assert.equal(DEFAULT_CONFIG.entropyCheck, 'off')
   const d = staged(PUBLIC, { 'src/conf.js': `const token = "${VALUE}"\n` })
   assert.equal(commit(d, cfg()), undefined)
   assert.equal(commit(d, cfg({ entropyCheck: 'unbekannt' })), undefined)
@@ -57,7 +57,7 @@ test('warnen: asks, also in a public repo, and names file, line and masked value
   const v = commit(d, cfg({ entropyCheck: 'warnen' }))
   assert.equal(v.decision, 'ask')
   assert.match(v.reason, /possible secret \(high entropy\) in src\/conf\.js:2/)
-  assert.ok(v.reason.includes(`${VALUE.slice(0, 4)}… (36 Zeichen)`))
+  assert.ok(v.reason.includes(`${VALUE.slice(0, 4)}… (36 characters)`))
   assert.ok(!v.reason.includes(VALUE.slice(4, 12)))
 })
 
@@ -122,7 +122,7 @@ test('write check: three levels of entropyCheck', () => {
   assert.equal(check(w, cfg({ writeCheck: 'blocken', entropyCheck: 'warnen' })).decision, 'ask')
   const v = check(w, cfg({ writeCheck: 'blocken', entropyCheck: 'blocken' }))
   assert.equal(v.decision, 'deny')
-  assert.match(v.reason, /possible secret \(high entropy\) in Zeile 2/)
+  assert.match(v.reason, /possible secret \(high entropy\) in line 2/)
   assert.ok(!v.reason.includes(VALUE.slice(4, 12)))
   // writeCheck 'warnen' never denies
   assert.equal(check(w, cfg({ writeCheck: 'warnen', entropyCheck: 'blocken' })).decision, 'ask')
@@ -171,6 +171,7 @@ test('an ignore file staged together with a secret does not hide it', () => {
 test('audit rules: entropy, sensitive file and allow list have their own names', () => {
   assert.equal(commit(staged(PUBLIC, { 'a.txt': `API_TOKEN=${VALUE}\n` }), cfg({ entropyCheck: 'warnen' })).rule, 'entropie')
   assert.equal(commit(staged(PUBLIC, { 'a.txt': `API_TOKEN=${VALUE}\n` }), cfg({ entropyCheck: 'blocken' })).rule, 'entropie')
+  assert.equal(commit(staged(PUBLIC, { 'entropy.mjs': 'AKIA' + 'B'.repeat(16) }), cfg()).rule, 'geheimnis', 'the name of the file does not decide')
   assert.equal(commit(staged(PUBLIC, { 'server.pem': 'x\n' }), cfg({ sensitiveFilePatterns: 'default' })).rule, 'sensible-datei')
   assert.equal(commit(staged(PUBLIC, { '.waechter-ignore': 'a/**\n' }), cfg()).rule, 'ausnahmeliste')
 })

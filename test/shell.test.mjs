@@ -153,6 +153,13 @@ test('words carry dyn flags', () => {
 test('assignments are kept', () => {
   assert.deepEqual(parseShell('GIT_DIR=/x A=1 env B=2 git push').commands[0].assigns, ['GIT_DIR=/x', 'A=1', 'B=2'])
 })
+test('commands that xargs starts are marked, with all of its options', () => {
+  const marked = src => parseShell(src).commands.filter(c => c.xargs).map(c => c.argv.map(w => w.text).join(' '))
+  for (const o of ['', '-n 1', '-n1 -P 4', '-0 -r', '-0n1', '-I %', '-I%', '-0I %', '-J %', '-R 5 -S 255 -I %', '-a list', "-d '\\n'", '--replace=%', '--max-args=1', '-i', '-t --']) assert.deepEqual(marked(`ls | xargs ${o} git add x; git push`), ['git add x'], o)
+  assert.deepEqual(marked("ls | xargs -I % sh -c 'cd %; git push'; git status"), ['cd %', 'git push'])
+  assert.deepEqual(marked("ls | xargs -I % sh -c 'git push' %"), [], 'the script does not contain the input')
+  assert.deepEqual(marked('git push; echo xargs'), [])
+})
 test('very deep nesting does not crash', () => {
   const u = unclear('echo ' + '$('.repeat(200) + 'ls' + ')'.repeat(200))
   assert.ok(u.some(m => m.includes('deeply')))
@@ -169,9 +176,10 @@ test('cd is followed and composed', () => {
   assert.deepEqual(dirs('cd && git push'), ['cd@/w', 'git@/h'])
   assert.deepEqual(dirs("cd 'my dir' && git push"), ['cd@/w', 'git@/w/my dir'])
 })
-test('cd understands Git Bash paths on Windows', () => {
+test('cd understands Git Bash and Cygwin paths on Windows', () => {
   const win = src => trackDirs(parseShell(src).commands, 'C:\\w', { platform: 'win32' }).at(-1).dir
   assert.equal(win('cd /d/repo && git push'), 'D:\\repo')
+  assert.equal(win('cd /cygdrive/d/repo && git push'), 'D:\\repo')
   assert.equal(win('cd a && git push'), 'C:\\w\\a')
 })
 test('cd inside a subshell does not leak', () => {

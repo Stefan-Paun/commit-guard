@@ -1,19 +1,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, statSync, symlinkSync, lstatSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, copyFileSync, statSync, symlinkSync, lstatSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { join, dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { doctor, formatDoctor, parseArgs, claudeDir, configPath, scriptFromCommand, selfTest, STARTER_CONFIG } from '../cli.mjs'
 import { hookCommand } from '../setup.mjs'
+import { DEFAULT_CONFIG } from '../waechter.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../waechter.mjs', import.meta.url))
 const temp = () => mkdtempSync(join(tmpdir(), 'waechter-cli-'))
 
 // Environment of every CLI run: home folder bent to a temp folder, no inherited config paths.
 function envFor(home, extra = {}) {
-  const env = { ...process.env, HOME: home, USERPROFILE: home, ...extra }
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CODE_USE_POWERSHELL_TOOL: '0', ...extra }
   for (const k of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'WAECHTER_CONFIG', 'WAECHTER_CLAUDE_DIR', 'CLAUDE_CONFIG_DIR']) if (!(k in extra)) delete env[k]
   return env
 }
@@ -49,7 +50,7 @@ test('init without --ja and without a terminal writes nothing', () => {
   const home = temp()
   const r = run(['init'], home)
   assert.equal(r.code, 1)
-  assert.match(r.out, /Nothing was written\. Run again with --ja/)
+  assert.match(r.out, /Nothing was written\. Run again with --yes/)
   assert.deepEqual(files(home), [])
 })
 
@@ -135,8 +136,13 @@ test('without a subcommand waechter still runs as the hook', () => {
   const ls = run([], home, {}, JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: home }))
   assert.equal(ls.code, 0)
   assert.equal(ls.out, '')
-  const broken = run([], home, {}, 'not json')
-  assert.equal(JSON.parse(broken.out).hookSpecificOutput.permissionDecision, 'ask')
+  // an error in the check asks, and says what went wrong
+  for (const [input, reason] of [['key=abc', /check failed \(the tool call on stdin is not valid JSON\)/], [JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cd x' }, cwd: 5 }), /check failed \(.+\)/]]) {
+    const { permissionDecision, permissionDecisionReason } = JSON.parse(run([], home, {}, input).out).hookSpecificOutput
+    assert.equal(permissionDecision, 'ask')
+    assert.match(permissionDecisionReason, reason)
+    assert.doesNotMatch(permissionDecisionReason, /abc/)
+  }
 })
 
 test('help, unknown command and bad options', () => {
@@ -165,6 +171,7 @@ test('scriptFromCommand', () => {
   assert.equal(scriptFromCommand('node /a/waechter.mjs'), '/a/waechter.mjs')
   assert.equal(scriptFromCommand('node $UNKNOWN/waechter.mjs'), null)
   assert.equal(scriptFromCommand('npx waechter'), null)
+  assert.equal(scriptFromCommand('node "%USERPROFILE%/tools/waechter.mjs"', { USERPROFILE: '/u' }), null, 'only cmd.exe expands %VAR%')
 })
 
 // A folder with a working install: settings with the hook, a valid config.
@@ -209,18 +216,73 @@ test('doctor finds a missing settings file and a missing hook', () => {
   assert.equal(status(doctor({ ziel, config: cfg }), 'hook'), 'fail')
 })
 
+test('doctor knows the plugin: no entry in settings.json is needed then, and the installed copy gets the self-test', () => {
+  const { dir, ziel, cfg } = installed()
+  const settings = join(ziel, 'settings.json')
+  const both = JSON.parse(readFileSync(settings, 'utf8'))
+  writeFileSync(settings, JSON.stringify({ enabledPlugins: { 'waechter@waechter': true } }))
+  const withoutList = doctor({ ziel, config: cfg })
+  assert.equal(status(withoutList, 'hook'), 'ok')
+  assert.match(withoutList.find(c => c.name === 'selftest').message, /this copy/, 'without Claude Code\'s list the path is unknown')
+
+  // Claude Code's list as version 2.1 writes it, with a copy that lets everything pass
+  const copy = join(dir, 'cache', '0.2.1')
+  mkdirSync(copy, { recursive: true }); mkdirSync(join(ziel, 'plugins'))
+  writeFileSync(join(copy, 'waechter.mjs'), '')
+  writeFileSync(join(ziel, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'waechter@waechter': [{ scope: 'user', installPath: copy, version: '0.2.1' }] } }))
+  const broken = doctor({ ziel, config: cfg }).find(c => c.name === 'selftest')
+  assert.equal(broken.status, 'fail')
+  assert.match(broken.message, /the installed plugin/)
+  const source = dirname(SCRIPT)
+  for (const f of readdirSync(source).filter(f => f.endsWith('.mjs'))) copyFileSync(join(source, f), join(copy, f))
+  const fine = run(['doctor', '--target', ziel], temp(), { WAECHTER_CONFIG: cfg })
+  assert.equal(fine.code, 0, fine.out)
+  assert.match(fine.out, /✓ the plugin waechter@waechter is switched on.*\n✓ self-test of the installed plugin: /)
+
+  both.hooks.PreToolUse[0].hooks[0].command = hookCommand(join(dir, 'gone', 'waechter.mjs')) // a leftover entry does not make the plugin wrong
+  writeFileSync(settings, JSON.stringify({ ...both, enabledPlugins: { 'waechter@waechter': true } }))
+  const doubled = doctor({ ziel, config: cfg })
+  assert.equal(status(doubled, 'twice'), 'warn')
+  assert.deepEqual(doubled.filter(c => c.status === 'fail'), [])
+  for (const enabledPlugins of [{ 'waechter@waechter': false }, { 'waechter@somewhere-else': true }, null]) {
+    writeFileSync(settings, JSON.stringify({ enabledPlugins }))
+    assert.equal(status(doctor({ ziel, config: cfg }), 'hook'), 'fail', JSON.stringify(enabledPlugins))
+  }
+})
+
 test('doctor finds broken settings JSON', () => {
   const { ziel, cfg } = installed()
   writeFileSync(join(ziel, 'settings.json'), '{')
   assert.equal(status(doctor({ ziel, config: cfg }), 'settings'), 'fail')
 })
 
+test('init and doctor read files with a byte order mark or in UTF-16 (Windows editors, PowerShell 5.1)', () => {
+  for (const encode of [s => Buffer.from('\ufeff' + s), s => Buffer.from('\ufeff' + s, 'utf16le')]) {
+    const { ziel, cfg } = installed()
+    const file = join(ziel, 'settings.json')
+    for (const f of [file, cfg]) writeFileSync(f, encode(readFileSync(f, 'utf8')))
+    const checks = doctor({ ziel, config: cfg })
+    for (const name of ['settings', 'config', 'hook']) assert.equal(status(checks, name), 'ok', name)
+
+    const original = encode(JSON.stringify(FOREIGN))
+    writeFileSync(file, original)
+    const r = run(['init', '--ziel', ziel, '--config', cfg, '--ja'], temp())
+    assert.equal(r.code, 0, r.err)
+    const s = JSON.parse(readFileSync(file, 'utf8'))
+    assert.deepEqual(s.hooks.PreToolUse.map(g => g.hooks[0].command), ['other-guard', hookCommand(SCRIPT)])
+    const backup = readdirSync(ziel).find(f => f.startsWith('settings.json.waechter-backup-'))
+    assert.deepEqual(readFileSync(join(ziel, backup)), original, 'the backup keeps the old bytes')
+  }
+})
+
 test('doctor finds a matcher that does not cover Bash, and warns about writeCheck without Write', () => {
   const { ziel, cfg } = installed()
   writeFileSync(join(ziel, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: hookCommand(SCRIPT) }] }] } }))
   assert.equal(status(doctor({ ziel, config: cfg }), 'hook'), 'fail')
-  const w = installed(undefined, { writeCheck: 'warnen' })
-  assert.equal(status(doctor({ ziel: w.ziel, config: w.cfg }), 'matcher'), 'warn')
+  for (const [level, expected] of [['ask', 'warn'], ['blocken', 'warn'], ['off', undefined]]) {
+    const w = installed(undefined, { writeCheck: level })
+    assert.equal(status(doctor({ ziel: w.ziel, config: w.cfg }), 'matcher'), expected, level)
+  }
 })
 
 test('doctor finds a script path that does not exist', () => {
@@ -229,6 +291,50 @@ test('doctor finds a script path that does not exist', () => {
   assert.equal(status(checks, 'script'), 'fail')
   assert.equal(status(checks, 'selftest'), 'ok', 'falls back to testing this copy')
   assert.match(checks.find(c => c.name === 'selftest').message, /this copy/)
+})
+
+test('doctor rejects a hook command with %VAR%: Git Bash and PowerShell do not expand it', () => {
+  const home = temp()
+  mkdirSync(join(home, 'cg'))
+  writeFileSync(join(home, 'cg', 'waechter.mjs'), '') // the file is there, but the hook command would not find it
+  const { ziel, cfg } = installed('node "%USERPROFILE%/cg/waechter.mjs"')
+  const r = run(['doctor', '--ziel', ziel], home, { WAECHTER_CONFIG: cfg })
+  assert.equal(r.code, 1, r.out)
+  assert.match(r.out, /✗ .*%USERPROFILE%[\s\S]*Fix: .*\$HOME/)
+  assert.doesNotMatch(r.out, /self-test of the installed hook|All good/)
+})
+
+test('doctor points out that commands of the PowerShell tool are not checked', () => {
+  const { ziel, cfg } = installed()
+  const at = (platform, env = {}, dir = ziel) => doctor({ ziel: dir, config: cfg }, env, { platform })
+  const checks = at('win32')
+  assert.equal(status(checks, 'powershell'), 'warn')
+  assert.match(formatDoctor(checks), /⚠ .*PowerShell[\s\S]*CLAUDE_CODE_USE_POWERSHELL_TOOL/)
+  assert.doesNotMatch(formatDoctor(checks), /All good/)
+  assert.equal(status(at('win32', { CLAUDE_CODE_USE_POWERSHELL_TOOL: '0' }), 'powershell'), undefined)
+  assert.equal(status(at('darwin'), 'powershell'), undefined, 'opt-in outside Windows')
+  assert.equal(status(at('darwin', { CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' }), 'powershell'), 'warn')
+  const off = installed()
+  const file = join(off.ziel, 'settings.json')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), env: { CLAUDE_CODE_USE_POWERSHELL_TOOL: '0' } }))
+  assert.equal(status(at('win32', {}, off.ziel), 'powershell'), undefined, 'the env block of settings.json counts')
+})
+
+test('README: no hook command uses %VAR%', () => {
+  for (const file of ['README.md', 'README.de.md']) {
+    const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    assert.doesNotMatch(text, /node \\?"?%\w+%/, file)
+    const commands = [...text.matchAll(/```json\r?\n([\s\S]*?)```/g)].map(m => JSON.parse(m[1]))
+      .flatMap(json => json.hooks?.PreToolUse ?? []).flatMap(g => g.hooks.map(h => h.command))
+    assert.ok(commands.length, file)
+    for (const c of commands) assert.match(c, /^node "?\$HOME\//, file)
+  }
+})
+
+test('config.example.json has every key; it is plain JSON, so nothing may promise explanations in it', () => {
+  const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+  assert.deepEqual(Object.keys(JSON.parse(read('config.example.json'))).sort(), Object.keys(DEFAULT_CONFIG).sort())
+  for (const file of ['README.md', 'README.de.md', 'cli.mjs']) assert.doesNotMatch(read(file), /(explained in|erklärt) `?config\.example/, file)
 })
 
 test('doctor finds an invalid config and reports unknown fields as a warning', () => {

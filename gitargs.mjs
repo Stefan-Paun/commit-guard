@@ -12,10 +12,11 @@ const INFO_FLAGS = new Set(['--version', '-v', '--help', '-h'])
 /**
  * Splits `git [global options] <subcommand> <args...>`.
  * @param {{text:string,dyn:boolean}[]} argv words, argv[0] is the git program
- * @returns {{dirs:string[], gitDir?:string, workTree?:string, configs:string[], sub:string|null, args:object[], unclear:string[]}}
+ * @returns {{dirs:string[], gitDir?:string, workTree?:string, configs:string[], configEnv:string[], icase?:boolean, sub:string|null, args:object[], unclear:string[]}}
+ * `configs`: `key=value` of -c; `configEnv`: `key=VARIABLE` of --config-env; `icase`: --icase-pathspecs
  */
 export function parseGit(argv) {
-  const r = { dirs: [], configs: [], sub: null, args: [], unclear: [] }
+  const r = { dirs: [], configs: [], configEnv: [], sub: null, args: [], unclear: [] }
   let i = 1
   const dynCheck = w => { if (w.dyn) r.unclear.push(`git option value "${w.text}" contains a variable`) }
   while (i < argv.length) {
@@ -26,7 +27,7 @@ export function parseGit(argv) {
     const name = eq > 0 ? t.slice(0, eq) : t
     const inline = eq > 0 ? t.slice(eq + 1) : undefined
     if (INFO_FLAGS.has(t)) { r.info = true; i++; continue }
-    if (GLOBAL_FLAGS.has(name)) { i++; continue }
+    if (GLOBAL_FLAGS.has(name)) { if (name === '--icase-pathspecs') r.icase = true; i++; continue }
     if (GLOBAL_WITH_ARG.has(name)) {
       let val = inline
       if (val === undefined) { const next = argv[i + 1]; if (!next) { r.unclear.push(`git ${name} without value`); break } dynCheck(next); val = next.text; i++ }
@@ -36,7 +37,7 @@ export function parseGit(argv) {
       else if (name === '--git-dir') r.gitDir = val
       else if (name === '--work-tree') r.workTree = val
       else if (name === '-c') { r.configs.push(val); if (/^alias\./i.test(val)) r.unclear.push('git -c alias.* defines a command that waechter cannot follow') }
-      else if (name === '--config-env' && /^alias\./i.test(val)) r.unclear.push('git --config-env alias.* defines a command that waechter cannot follow')
+      else if (name === '--config-env') { r.configEnv.push(val); if (/^alias\./i.test(val)) r.unclear.push('git --config-env alias.* defines a command that waechter cannot follow') }
       continue
     }
     if (name === '--exec-path') { i++; continue } // --exec-path=<path>
@@ -53,9 +54,9 @@ export function parseGit(argv) {
   return r
 }
 
-/** Converts Git-Bash style /c/dir to C:\dir on Windows; leaves everything else alone. */
+/** Converts /c/dir (Git Bash) and /cygdrive/c/dir (Cygwin) to C:\dir on Windows; leaves everything else alone. */
 export function nativePath(p, platform = process.platform) {
-  const m = /^\/([a-zA-Z])(?:\/(.*))?$/.exec(p)
+  const m = /^(?:\/cygdrive)?\/([a-zA-Z])(?:\/(.*))?$/.exec(p)
   if (platform === 'win32' && m) return `${m[1].toUpperCase()}:\\${(m[2] ?? '').replace(/\//g, '\\')}`
   return p
 }
@@ -118,9 +119,18 @@ export function resolveLong(name, list, unclear) {
 const COMMIT_SHORT_WITH_ARG = new Set(['m', 'F', 'C', 'c', 't'])
 const COMMIT_LONG_WITH_ARG = new Set(['--message', '--file', '--reuse-message', '--reedit-message', '--fixup', '--squash', '--template', '--author', '--date', '--cleanup', '--pathspec-from-file', '--trailer', '--gpg-sign'])
 
-/** @returns {{all:boolean, paths:string[], author?:string, unclear:string[]}} `all` = -a/--all, `paths` = pathspecs (commit only these) */
+/**
+ * @returns {{all:boolean, paths:string[], author?:string, messages:string[], messageFiles:string[], unclear:string[]}} `paths` = pathspecs
+ * (commit only these), `all` = every tracked file counts: -a, and -p/--interactive, which can take any of their changes;
+ * `messages` = text of -m and --trailer, `messageFiles` = files of -F
+ */
 export function parseCommitArgs(args) {
-  const r = { all: false, paths: [], unclear: [] }
+  const r = { all: false, paths: [], messages: [], messageFiles: [], unclear: [] }
+  const take = (option, value) => {
+    if (value === undefined) return
+    if (option === 'm' || option === '--message' || option === '--trailer') r.messages.push(value)
+    else if (option === 'F' || option === '--file') r.messageFiles.push(value)
+  }
   let afterDD = false
   const dyn = w => r.unclear.push(`commit argument "${w.text}" contains a variable`)
   for (let i = 0; i < args.length; i++) {
@@ -131,21 +141,65 @@ export function parseCommitArgs(args) {
     if (t.startsWith('--')) {
       const eq = t.indexOf('=')
       const name = resolveLong(eq > 0 ? t.slice(0, eq) : t, COMMIT_LONG, r.unclear)
-      if (name === '--all') r.all = true
+      if (name === '--all' || name === '--patch' || name === '--interactive') r.all = true
       if (name === '--author') { const v = eq > 0 ? t.slice(eq + 1) : args[++i]?.text; if (v !== undefined) r.author = v; continue }
-      if (COMMIT_LONG_WITH_ARG.has(name)) { if (eq < 0 && name !== '--gpg-sign') i++; continue }
+      if (COMMIT_LONG_WITH_ARG.has(name)) { take(name, eq > 0 ? t.slice(eq + 1) : name === '--gpg-sign' ? undefined : args[++i]?.text); continue }
       if (w.dyn) dyn(w)
       continue
     }
     let takesValue = false
     for (let k = 1; k < t.length; k++) {
       const ch = t[k]
-      if (ch === 'a') r.all = true
-      if (COMMIT_SHORT_WITH_ARG.has(ch)) { takesValue = true; if (k === t.length - 1) i++; break }
+      if (ch === 'a' || ch === 'p') r.all = true
+      if (COMMIT_SHORT_WITH_ARG.has(ch)) { takesValue = true; take(ch, t.slice(k + 1) || args[++i]?.text); break }
     }
     if (w.dyn && !takesValue) dyn(w)
   }
   return r
+}
+
+const ADD_LONG = [
+  '--all', '--no-all', '--ignore-removal', '--no-ignore-removal', '--update', '--patch', '--interactive', '--edit', '--force', '--dry-run', '--refresh',
+  '--renormalize', '--intent-to-add', '--ignore-errors', '--ignore-missing', '--sparse', '--chmod', '--pathspec-from-file', '--pathspec-file-nul',
+  '--auto-advance', '--no-auto-advance', '--unified', '--inter-hunk-context', '--verbose', '--help',
+]
+const ADD_LONG_WITH_ARG = new Set(['--chmod', '--pathspec-from-file', '--unified', '--inter-hunk-context'])
+const ADD_SHORT = { A: '--all', u: '--update', p: '--patch', i: '--interactive', e: '--edit', f: '--force', n: '--dry-run', U: '--unified' }
+
+// `src/{a,b}.js`, `v{1..3}`: the shell puts other words in its place, git gets asked about the text as it stands
+export const BRACES = /\{.*(?:,|\.\.).*\}/s
+
+/**
+ * What `git add` takes from the working tree; undefined when it stages nothing (--dry-run, --refresh, no paths).
+ * @returns {{paths:string[], unknown:boolean, force:boolean, tracked:boolean}|undefined} `paths` = pathspecs, empty = the whole tree: asked
+ * for (-A, -u, -p), or because the paths are `unknown` (a variable, braces, a list in a file); `force`: ignored files too; `tracked`: no new files
+ */
+export function parseAddArgs(args) {
+  const paths = []
+  const given = new Set() // long names of the options
+  let unknown = false
+  let afterDD = false
+  for (let i = 0; i < args.length; i++) {
+    const { text: t, dyn } = args[i]
+    if (afterDD || !t.startsWith('-') || t === '-') { paths.push(t); unknown ||= dyn || BRACES.test(t); continue }
+    if (t === '--') { afterDD = true; continue }
+    if (t.startsWith('--')) {
+      const name = resolveLong(t.replace(/=.*/s, ''), ADD_LONG, [])
+      given.add(name)
+      if (ADD_LONG_WITH_ARG.has(name) && !t.includes('=')) i++
+      continue
+    }
+    for (let k = 1; k < t.length; k++) {
+      given.add(ADD_SHORT[t[k]])
+      if (t[k] === 'U') { if (k === t.length - 1) i++; break }
+    }
+  }
+  const has = (...names) => names.some(n => given.has(n))
+  if (has('--dry-run', '--refresh', '--help')) return undefined
+  const tracked = has('--update', '--patch', '--edit', '--renormalize')
+  unknown ||= has('--pathspec-from-file')
+  if (!paths.length && !unknown && !tracked && !has('--all', '--no-ignore-removal', '--interactive')) return undefined
+  return { paths: unknown ? [] : paths, unknown, force: has('--force'), tracked }
 }
 
 const PUSH_LONG_WITH_ARG = new Set(['--receive-pack', '--exec', '--push-option'])
@@ -163,7 +217,8 @@ export function parseRefspec(raw) {
 }
 
 /**
- * @returns {{remote:string|null, refspecs:object[], forceKinds:string[], all:boolean, mirror:boolean, tags:boolean, delete:boolean, prune:boolean, unclear:string[]}}
+ * @returns {{remote:string|null, refspecs:object[], forceKinds:string[], all:boolean, mirror:boolean, tags:boolean, followTags?:boolean, delete:boolean, prune:boolean, unclear:string[]}}
+ * `followTags` is undefined when the command does not say: then `push.followTags` decides.
  */
 export function parsePushArgs(args) {
   const r = { remote: null, refspecs: [], forceKinds: [], all: false, mirror: false, tags: false, delete: false, prune: false, unclear: [] }
@@ -186,6 +241,7 @@ export function parsePushArgs(args) {
       else if (name === '--all' || name === '--branches') r.all = true
       else if (name === '--mirror') r.mirror = true
       else if (name === '--tags') r.tags = true
+      else if (name === '--follow-tags' || name === '--no-follow-tags') r.followTags = name === '--follow-tags'
       else if (name === '--delete') r.delete = true
       else if (name === '--prune') r.prune = true
       else if (name === '--repo') { if (val !== undefined) repo = val; else if (args[i + 1]) repo = args[++i].text }

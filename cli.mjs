@@ -1,9 +1,9 @@
 // `waechter init` and `waechter doctor`: set up the hook in Claude Code's settings and check
-// that it works. The settings folder is always a parameter (--ziel, WAECHTER_CLAUDE_DIR,
+// that it works. The settings folder is always a parameter (--target, WAECHTER_CLAUDE_DIR,
 // CLAUDE_CONFIG_DIR); the home-folder default is only computed at run time.
 import { execFileSync } from 'node:child_process'
 import {
-  readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, renameSync, statSync,
+  writeFileSync, existsSync, mkdirSync, copyFileSync, renameSync, statSync,
   accessSync, mkdtempSync, rmSync, realpathSync, constants,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -14,6 +14,7 @@ import {
   parseSettings, hookCommand, findWaechterHooks, matcherCovers, addHook, removeHook,
   formatSettings, lineDiff, compactDiff, validateConfig, DEFAULT_MATCHER,
 } from './setup.mjs'
+import { readText, levelOf } from './waechter.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const OWN_SCRIPT = (() => {
@@ -26,21 +27,21 @@ const SELF = `node "${OWN_SCRIPT}"`
 export const HELP = `waechter – Claude Code hook for git commit/push
 
 Usage:
-  waechter init [--ziel <dir>] [--config <file>] [--matcher <m>] [--trocken] [--ja]
-  waechter init --entfernen [--ziel <dir>] [--trocken] [--ja]
-  waechter doctor [--ziel <dir>] [--config <file>] [--json]
+  waechter init [--target <dir>] [--config <file>] [--matcher <m>] [--dry-run] [--yes]
+  waechter init --remove [--target <dir>] [--dry-run] [--yes]
+  waechter doctor [--target <dir>] [--config <file>] [--json]
   waechter report [--days <n>] [--repo <name>] [--format text|json|md] [--clear]
 
 From a clone there is no waechter command: use node <folder>/waechter.mjs instead of waechter.
 
-  --ziel, --target     Claude Code settings folder (default: $WAECHTER_CLAUDE_DIR,
+  --target, --ziel     Claude Code settings folder (default: $WAECHTER_CLAUDE_DIR,
                        $CLAUDE_CONFIG_DIR or ~/.claude)
   --config             waechter config file (default: $WAECHTER_CONFIG or
                        $XDG_CONFIG_HOME/waechter/config.json, ~/.config/... otherwise)
   --matcher            hook matcher (default "${DEFAULT_MATCHER}")
-  --trocken, --dry-run show what would change, never write
-  --ja, --yes          write without asking
-  --entfernen, --remove  take exactly the waechter entry out again
+  --dry-run, --trocken show what would change, never write
+  --yes, --ja          write without asking
+  --remove, --entfernen  take exactly the waechter entry out again
   --json               doctor: machine-readable output
   --days, --tage       report: only the last n days (default 7, 0 = all); the report itself is in German
   --clear, --leeren    report: move the log aside (nothing is deleted)
@@ -120,7 +121,7 @@ export async function init(opts, io, env = process.env) {
   const dir = claudeDir(opts, env)
   const settingsPath = join(dir, 'settings.json')
   const exists = existsSync(settingsPath)
-  const before = exists ? readFileSync(settingsPath, 'utf8') : ''
+  const before = exists ? readText(settingsPath) : ''
   let current
   try {
     current = parseSettings(before, settingsPath)
@@ -146,11 +147,11 @@ export async function init(opts, io, env = process.env) {
     else {
       out(`waechter is already installed (${result.already.map(h => `matcher "${h.matcher}": ${h.command}`).join(', ')}), nothing to change.`)
       if (!result.already.some(h => matcherCovers(h.matcher, 'Bash'))) {
-        io.stderr.write(`waechter init: the existing entry does not cover Bash, so commit/push are not checked. Run: ${SELF} init --entfernen, then: ${SELF} init\n`)
+        io.stderr.write(`waechter init: the existing entry does not cover Bash, so commit/push are not checked. Run: ${SELF} init --remove, then: ${SELF} init\n`)
         return 1
       }
       if (opts.matcher && !result.already.some(h => h.matcher === opts.matcher)) {
-        io.stderr.write(`waechter init: --matcher "${opts.matcher}" was not applied because an entry exists; to change it, first run: ${SELF} init --entfernen\n`)
+        io.stderr.write(`waechter init: --matcher "${opts.matcher}" was not applied because an entry exists; to change it, first run: ${SELF} init --remove\n`)
       }
     }
   } else {
@@ -162,13 +163,13 @@ export async function init(opts, io, env = process.env) {
   if (!result.changes.length && !createConfig) return 0
 
   if (opts.trocken) { out('Dry run: nothing was written.'); return 0 }
-  if (!opts.ja && !(await confirm(io, 'Write these changes? [j/N] '))) {
-    out('Nothing was written. Run again with --ja to confirm.')
+  if (!opts.ja && !(await confirm(io, 'Write these changes? [y/N] '))) {
+    out('Nothing was written. Run again with --yes to confirm.')
     return 1
   }
 
   if (result.changes.length) {
-    const now = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : ''
+    const now = existsSync(settingsPath) ? readText(settingsPath) : ''
     if (now !== before) {
       io.stderr.write(`waechter init: ${settingsPath} was changed meanwhile; nothing was written. Run init again.\n`)
       return 1
@@ -185,23 +186,34 @@ export async function init(opts, io, env = process.env) {
   if (createConfig) {
     mkdirSync(dirname(cfgPath), { recursive: true })
     writeFileSync(cfgPath, STARTER_CONFIG, { flag: 'wx', mode: 0o600 })
-    out(`Config created: ${cfgPath}. Add your public repos to publicRepoPatterns; all other keys are explained in config.example.json.`)
+    out(`Config created: ${cfgPath}. Add your public repos to publicRepoPatterns; config.example.json shows all other keys.`)
   }
   if (!opts.entfernen) out(`Restart Claude Code (or open /hooks) so the hook is picked up, then run: ${SELF} doctor`)
   return 0
 }
 
-/** Path to the script from a hook command, with $HOME, ~ and %USERPROFILE% expanded; null if unknown. */
-export function scriptFromCommand(command, env = process.env) {
+/** Path to the script from a hook command, with $HOME and ~ expanded; null if unknown. %VAR% stays unknown: only cmd.exe expands it, and Claude Code runs hooks through sh, Git Bash or PowerShell. */
+export function scriptFromCommand(command) {
   const m = command.match(/"([^"]*waechter\.mjs)"|'([^']*waechter\.mjs)'|(\S*waechter\.mjs)/)
   if (!m) return null
   const home = homedir()
   let p = (m[1] ?? m[2] ?? m[3])
     .replace(/^~(?=[/\\])/, home)
     .replace(/\$\{HOME\}|\$HOME\b/g, home)
-    .replace(/%USERPROFILE%/gi, env.USERPROFILE || home)
   if (/[$%]/.test(p)) return null
   return isAbsolute(p) ? p : null
+}
+
+/** Id of the plugin as in `/plugin install`. Another marketplace can have a plugin called waechter too, so the whole id counts. */
+export const PLUGIN = 'waechter@waechter'
+
+/** waechter.mjs of the installed plugin, looked up in Claude Code's own list; null if it is not there (the format of that list is not documented). */
+function pluginScript(dir) {
+  try {
+    const [entry] = JSON.parse(readText(join(dir, 'plugins', 'installed_plugins.json'))).plugins[PLUGIN]
+    const script = join(entry.installPath, 'waechter.mjs')
+    return existsSync(script) ? script : null
+  } catch { return null }
 }
 
 function gitWorks(gitCmd) {
@@ -270,10 +282,10 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
   const settingsPath = join(claudeDir(opts, env), 'settings.json')
   let settings = null
   if (!existsSync(settingsPath)) {
-    add('settings', 'fail', `${settingsPath} does not exist`, `Run: ${SELF} init (add --ziel <folder> if Claude Code uses another folder).`)
+    add('settings', 'fail', `${settingsPath} does not exist`, `Run: ${SELF} init (add --target <folder> if Claude Code uses another folder).`)
   } else {
     try {
-      settings = parseSettings(readFileSync(settingsPath, 'utf8'), settingsPath)
+      settings = parseSettings(readText(settingsPath), settingsPath)
       add('settings', 'ok', `${settingsPath} is readable`)
     } catch (e) {
       add('settings', 'fail', e.message.replace(/ Nothing was changed.*$/, ''), 'Fix the JSON by hand (or restore a waechter-backup file next to it).')
@@ -287,7 +299,7 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
     add('config', 'warn', `no config at ${cfgPath}: only the built-in secret patterns run and no repo counts as public`, `Run: ${SELF} init, then set publicRepoPatterns in the new file. With the plugin, create the file by hand instead (README, Configure).`)
   } else {
     try {
-      config = parseSettings(readFileSync(cfgPath, 'utf8'), cfgPath)
+      config = parseSettings(readText(cfgPath), cfgPath)
       const { errors, warnings } = validateConfig(config)
       if (errors.length) add('config', 'fail', `${cfgPath}: ${errors.join('; ')}`, 'Fix these fields; compare with config.example.json.')
       else if (warnings.length) add('config', 'warn', `${cfgPath}: ${warnings.join('; ')}`, 'Remove or rename these fields; compare with config.example.json.')
@@ -302,23 +314,31 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
   }
 
   let script = null
+  let which = 'the installed hook'
   if (settings) {
     const hooks = findWaechterHooks(settings)
     const forBash = hooks.filter(h => matcherCovers(h.matcher, 'Bash'))
-    if (!hooks.length) add('hook', 'fail', 'no waechter entry in hooks.PreToolUse', `Run: ${SELF} init (not needed with the plugin).`)
-    else if (!forBash.length) add('hook', 'fail', `waechter is installed with matcher "${hooks[0].matcher}", which does not cover Bash`, `Set the matcher to "Bash", or run: ${SELF} init --entfernen, then: ${SELF} init`)
+    if (settings.enabledPlugins?.[PLUGIN] === true) {
+      add('hook', 'ok', `the plugin ${PLUGIN} is switched on (its hook covers Bash and file writes)`)
+      if (hooks.length) add('twice', 'warn', 'there is an entry in hooks.PreToolUse as well, so every command is checked twice', `Keep one of them; to take the entry out, run: ${SELF} init --remove`)
+      script = pluginScript(dirname(settingsPath))
+      which = 'the installed plugin'
+    } else if (!hooks.length) add('hook', 'fail', `no waechter entry in hooks.PreToolUse, and the plugin ${PLUGIN} is not switched on`, `Install the plugin (README, Install), or run: ${SELF} init`)
+    else if (!forBash.length) add('hook', 'fail', `waechter is installed with matcher "${hooks[0].matcher}", which does not cover Bash`, `Set the matcher to "Bash", or run: ${SELF} init --remove, then: ${SELF} init`)
     else {
       add('hook', 'ok', `hook installed: ${forBash[0].command}`)
-      const ws = config.writeCheck
-      if ((ws === 'warnen' || ws === 'blocken') && !hooks.some(h => matcherCovers(h.matcher, 'Write'))) {
-        add('matcher', 'warn', `writeCheck is "${ws}", but the hook matcher does not cover Write/Edit`, 'Use the matcher "Bash|Write|Edit|MultiEdit|NotebookEdit".')
+      if (['ask', 'block'].includes(levelOf(config.writeCheck)) && !hooks.some(h => matcherCovers(h.matcher, 'Write'))) {
+        add('matcher', 'warn', `writeCheck is "${config.writeCheck}", but the hook matcher does not cover Write/Edit`, 'Use the matcher "Bash|Write|Edit|MultiEdit|NotebookEdit".')
       }
       const cmd = forBash[0].command
-      script = scriptFromCommand(cmd, env)
-      if (!script) {
+      script = scriptFromCommand(cmd)
+      const cmdVar = cmd.match(/%\w+%/)?.[0]
+      if (!script && cmdVar) {
+        add('script', 'fail', `the hook cannot start: ${cmdVar} in "${cmd}" is only expanded by cmd.exe, but Claude Code runs hooks through Git Bash or PowerShell`, `Write the full path or use $HOME, e.g. node "$HOME/tools/commit-guard/waechter.mjs"; or run: ${SELF} init --remove, then: ${SELF} init`)
+      } else if (!script) {
         add('script', 'warn', `cannot tell which file "${cmd}" runs`, 'Use the form node "/full/path/to/waechter.mjs" so it can be checked.')
       } else if (!existsSync(script)) {
-        add('script', 'fail', `${script} does not exist`, `Correct the path in settings.json, or run: ${SELF} init --entfernen, then: ${SELF} init`)
+        add('script', 'fail', `${script} does not exist`, `Correct the path in settings.json, or run: ${SELF} init --remove, then: ${SELF} init`)
         script = null
       } else {
         const viaNode = /^\s*(?:"[^"]*node(?:\.exe)?"|\S*node(?:\.exe)?)\s/i.test(cmd)
@@ -333,12 +353,18 @@ export function doctor(opts = {}, env = process.env, deps = {}) {
     }
   }
 
+  // check() reads POSIX shell syntax and only gets Bash calls. On Windows the PowerShell tool is usually on, elsewhere it is opt-in.
+  const psTool = String(settings?.env?.CLAUDE_CODE_USE_POWERSHELL_TOOL ?? env.CLAUDE_CODE_USE_POWERSHELL_TOOL ?? '')
+  if ((deps.platform ?? process.platform) === 'win32' ? psTool !== '0' : psTool === '1') {
+    add('powershell', 'warn', 'commands Claude runs with its PowerShell tool are not checked, only Bash commands are', 'Install Git Bash (Windows) and set "env": { "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0" } in settings.json, so Claude uses Bash.')
+  }
+
   if (!gitVersion) {
     add('selftest', 'fail', 'skipped: git is missing', 'Install git, then run doctor again.')
   } else {
     const target = script ?? OWN_SCRIPT
     const problem = selfTest(target, gitCmd)
-    const which = script ? 'the installed hook' : 'this copy of waechter'
+    if (!script) which = 'this copy of waechter'
     if (problem) add('selftest', 'fail', `self-test of ${which} failed: ${problem}`, 'Update waechter, check the path in settings.json, and run the hook by hand to see the error.')
     else add('selftest', 'ok', `self-test of ${which}: harmless command passes, commit with a made-up key in a public repo is denied`)
   }
@@ -354,7 +380,8 @@ export function formatDoctor(checks) {
     if (c.fix) lines.push(`    Fix: ${c.fix}`)
   }
   const fails = checks.filter(c => c.status === 'fail').length
-  lines.push(fails ? `${fails} problem${fails === 1 ? '' : 's'} found.` : 'All good.')
+  const warns = checks.filter(c => c.status === 'warn').length
+  lines.push(fails ? `${fails} problem${fails === 1 ? '' : 's'} found.` : warns ? `No errors, ${warns} warning${warns === 1 ? '' : 's'}.` : 'All good.')
   return lines.join('\n')
 }
 
@@ -374,7 +401,7 @@ export async function main(argv, io = { stdin: process.stdin, stdout: process.st
     return init(opts, io, env)
   }
   if (sub === 'doctor') {
-    if (opts.trocken || opts.ja || opts.entfernen || opts.matcher) { io.stderr.write('waechter doctor: only --ziel, --config and --json are allowed\n'); return 2 }
+    if (opts.trocken || opts.ja || opts.entfernen || opts.matcher) { io.stderr.write('waechter doctor: only --target, --config and --json are allowed\n'); return 2 }
     const checks = doctor(opts, env)
     const ok = !checks.some(c => c.status === 'fail')
     io.stdout.write((opts.json ? JSON.stringify({ ok, checks }, null, 2) : formatDoctor(checks)) + '\n')

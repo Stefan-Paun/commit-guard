@@ -1,21 +1,21 @@
 # waechter
 
-[English version](README.md)
+[English version](README.md) · [![test](https://github.com/Stefan-Paun/commit-guard/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Stefan-Paun/commit-guard/actions/workflows/test.yml)
 
-Abhängigkeitsfreier [Claude-Code](https://claude.com/claude-code)-Hook, der `git commit` und `git push` prüft, **bevor Claude sie ausführt**: auf Schlüssel, auf private Daten und auf den falschen Branch oder die falsche Autor-Adresse. (Nur dieses Repo heißt `commit-guard`; Plugin, Befehl und Konfiguration heißen alle `waechter`.)
+Claude Code committet und pusht für dich. Rutscht dabei ein Schlüssel, die private E-Mail-Adresse oder der falsche Branch mit, steht das im Verlauf, und in einem öffentlichen Repo kann es jeder lesen. Der Wächter sieht sich jedes `git commit` und `git push` an, **bevor Claude es ausführt**, und hält es auf oder fragt vorher nach.
 
-Er ergänzt einen Secret-Scanner und ersetzt ihn nicht. Zusätzlich [gitleaks](https://github.com/gitleaks/gitleaks) und die [GitHub Push Protection](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) verwenden: Beide kennen weit mehr Schlüsselformate.
+Er ist ein [Claude-Code](https://claude.com/claude-code)-Hook in reinem JavaScript ohne Abhängigkeiten. (Nur dieses Repo heißt `commit-guard`; Plugin, Befehl und Konfiguration heißen alle `waechter`.)
 
-| | gitleaks | GitHub Push Protection | waechter |
-|---|---|---|---|
-| **Wann geprüft wird** | wenn man es startet, oder als [Pre-Commit-Hook](https://github.com/gitleaks/gitleaks#pre-commit) bei jedem Commit | [auf GitHub, beim Push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) | [bevor Claude Code den Befehl ausführt](https://code.claude.com/docs/en/hooks#pretooluse); nicht bei selbst getippten Befehlen |
-| **Bekannte Schlüsselformate** | [222 Regeln](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml) (Standard-Konfiguration, v8.30.1) | [lange Anbieterliste](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns) | [10 Muster](#was-geprüft-wird) |
-| **Schlüssel in schon vorhandenen Commits** | ja, [durchsucht den Verlauf](https://github.com/gitleaks/gitleaks#git) | ja, [blockiert den Push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) bei den unterstützten Formaten | **nein** |
-| **Eigene E-Mail, Telefonnummer, Heimatordner im Diff** | nicht in den [Standardregeln](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml); mit [eigenen Regeln](https://github.com/gitleaks/gitleaks#configuration) möglich | nicht in der [Musterliste](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns); mit [eigenen Mustern](https://docs.github.com/en/code-security/how-tos/secure-your-secrets/customize-leak-detection/define-custom-patterns) möglich (braucht Secret Protection) | ja, [sobald man sie einträgt](#konfiguration) |
-| **Autor-Adresse der Commits** | [Regeln](https://github.com/gitleaks/gitleaks#configuration) treffen Inhalt und Pfade, nicht den Autor | nicht Teil davon; eine eigene [Kontoeinstellung](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/blocking-command-line-pushes-that-expose-your-personal-email-address) prüft den neuesten Commit | ja, jeder noch nicht gepushte Commit (als öffentlich eingetragene Repos) |
-| **`push --all`, `--mirror`, gesperrte Branches** | sieht den Push-Befehl nicht an | nicht Teil davon; [Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) können Branches und Force-Pushes einschränken | ja (als öffentlich eingetragene Repos) |
+**Ein echter Block.** Claude will eine Datei mit einem Schlüssel in ein öffentliches Repo committen. Das ist die Antwort des Hooks, und Claude Code führt den Befehl nicht aus:
 
-**Ein echter Block.** Aufgezeichnet mit einem erfundenen Repo und dem Beispielschlüssel aus der AWS-Doku; läuft in jedem leeren Ordner. Die `echo`-Zeile gibt dem Hook, was Claude Code ihm schicken würde; `deny` heißt, dass Claude Code den Befehl nicht ausführt:
+```
+waechter: AWS access key in settings.txt. Public repo, commit blocked.
+```
+
+<details>
+<summary>Im Terminal ausprobieren, ohne Claude Code</summary>
+
+Aufgezeichnet mit einem erfundenen Repo und dem Beispielschlüssel aus der AWS-Doku; läuft in jedem leeren Ordner. Die `echo`-Zeile gibt dem Hook, was Claude Code ihm schicken würde, und `deny` heißt, dass Claude Code den Befehl nicht ausführt:
 
 ```console
 $ git clone -q https://github.com/Stefan-Paun/commit-guard.git
@@ -27,6 +27,8 @@ $ echo '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"Add setting
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"waechter: AWS access key in settings.txt. Public repo, commit blocked."}}
 ```
 
+</details>
+
 **Installation** in Claude Code (braucht Node 18+ und git), danach neu starten:
 
 ```
@@ -34,34 +36,76 @@ $ echo '{"tool_name":"Bash","tool_input":{"command":"git commit -m \"Add setting
 /plugin install waechter@waechter
 ```
 
-Ohne Konfiguration gilt jedes Repo als privat: Bei einem Schlüssel im Diff fragt Claude Code nach, statt zu blockieren. Für Blocks und die Push-Regeln die öffentlichen Repos eintragen: [Konfiguration](#konfiguration). Andere Wege: [`waechter init` oder von Hand](#installation).
+Danach `~/.config/waechter/config.json` anlegen und die öffentlichen Repos eintragen. Ohne das gilt jedes Repo als privat: Bei einem Schlüssel im Diff fragt Claude Code nach, statt zu blockieren, und die Push-Regeln sind aus.
 
-**Was er nicht tut**
+```json
+{ "publicRepoPatterns": ["your-user/your-public-repo"] }
+```
 
-- **Die Push-Prüfung liest keinen Inhalt.** Sie sieht Branches, Optionen und Autor-Adressen an. Ein Schlüssel, der schon in einem Commit steckt, etwa in einem von Hand gemachten, geht beim Push durch.
-- `git add … && git commit …` in einem Befehl wird gegen den Stand *vor* dem `add` geprüft, ein dort hinzugefügter Schlüssel wird also übersehen. Claude die beiden Befehle getrennt ausführen lassen.
+Weitere Einstellungen: [Konfiguration](#konfiguration). Andere Wege: [`waechter init` oder von Hand](#installation).
+
+### Was er nicht tut
+
+Der Wächter ist für Versehen da. Er ist kein Schloss gegen einen Agenten oder ein Skript, das an ihm vorbeiwill: Der Zerleger kennt die übliche Shell-Syntax, nicht die ganze, und Claude kann die Konfiguration ändern wie jede andere Datei.
+
+- **Er sieht nur Claudes Bash-Befehle** (und Schreibzugriffe, mit der [Schreibprüfung](#schreibprüfung-optional)). Selbst getippte Befehle, Skripte, die git aufrufen (`./release.sh`, `npm run release`), Code in einem Heredoc für ein anderes Programm und MCP-Werkzeuge gehen ungesehen durch.
+- **Befehle aus dem [PowerShell-Werkzeug](https://code.claude.com/docs/en/tools-reference#powershell-tool) von Claude Code werden ebenfalls nicht geprüft.** Unter Windows ist dieses Werkzeug meist an: siehe [Windows](#windows).
+- **Die Push-Prüfung liest keinen Inhalt.** Sie sieht Branches, Optionen und Adressen an. Ein Schlüssel, der schon in einem Commit steckt, etwa in einem von Hand gemachten, geht beim Push durch. Commits in Submodulen, die ein Push mit hochlädt (`--recurse-submodules`), sieht sie gar nicht an.
+- **Commits, die ohne `git commit` entstehen, werden nicht durchsucht**: `git merge`, `git rebase`, `git cherry-pick`, `git revert` und `git am`, auch mit `--continue`.
+- **Veröffentlichen ohne `git push` wird nicht geprüft**: `gh repo create --push`, `gh repo edit --visibility public`, `gh gist create` oder der Text von Tags und Pull Requests.
+- **Er schaut hin, bevor der Befehl läuft.** Dateien zählen so, wie sie in diesem Moment sind: Bei `npm run build && git add -A && git commit …` sieht der Wächter nicht, was der Build ändert. Auch die meisten anderen Schritte derselben Zeile sieht er nicht, zum Beispiel die Autor-Adressen bei `git merge x && git push`. [Diese verfolgt er](docs/commands.de.md#frühere-schritte-im-selben-befehl).
+- **Nicht als öffentlich eingetragene Repos** haben keine Push-Regeln, und bei einem Fund fragt er nur.
+- **Er kennt 10 Schlüsselformate.** Andere Geheimnisse findet nur die [Entropie-Prüfung](#entropie-prüfung-optional), und die ist standardmäßig aus.
+- **Eine Ausnahmeliste in einem geklonten Repo zählt**, obwohl sie jemand anderes geschrieben hat. Die `.waechter-ignore` dort lesen, bevor man sich auf die Prüfung verlässt.
+- **Kann der Hook nicht starten** (kein `node` im `PATH`, falscher Pfad) oder überschreitet er das Zeitlimit, [macht Claude Code ohne ihn weiter](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails). [Von Hand](#von-hand) lässt sich das ändern.
+
+Noch eine Lücke gefunden? [SECURITY.md](SECURITY.md) (englisch) sagt, wie man sie meldet.
+
+### Neben gitleaks und GitHub Push Protection
+
+Der Wächter ergänzt einen Secret-Scanner und ersetzt ihn nicht. Zusätzlich [gitleaks](https://github.com/gitleaks/gitleaks) und die [GitHub Push Protection](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) verwenden: Beide kennen weit mehr Schlüsselformate.
+
+| | gitleaks | GitHub Push Protection | waechter |
+|---|---|---|---|
+| **Wann geprüft wird** | wenn man es startet, oder als [Pre-Commit-Hook](https://github.com/gitleaks/gitleaks#pre-commit) bei jedem Commit | [auf GitHub, beim Push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) | [bevor Claude Code den Befehl ausführt](https://code.claude.com/docs/en/hooks#pretooluse); nicht bei selbst getippten Befehlen |
+| **Bekannte Schlüsselformate** | [222 Regeln](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml) (Standard-Konfiguration, v8.30.1) | [lange Anbieterliste](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns) | [10 Muster](#was-geprüft-wird) |
+| **Schlüssel in schon vorhandenen Commits** | ja, [durchsucht den Verlauf](https://github.com/gitleaks/gitleaks#git) | ja, [blockiert den Push](https://docs.github.com/en/code-security/concepts/secret-security/push-protection) bei den unterstützten Formaten | **nein** |
+| **Eigene E-Mail, Telefonnummer, Heimatordner im Diff** | nicht in den [Standardregeln](https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml); mit [eigenen Regeln](https://github.com/gitleaks/gitleaks#configuration) möglich | nicht in der [Musterliste](https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns); mit [eigenen Mustern](https://docs.github.com/en/code-security/how-tos/secure-your-secrets/customize-leak-detection/define-custom-patterns) möglich (braucht Secret Protection) | ja, [sobald man sie einträgt](#konfiguration) |
+| **Autor-Adresse der Commits** | [Regeln](https://github.com/gitleaks/gitleaks#configuration) treffen Inhalt und Pfade, nicht den Autor | nicht Teil davon; eine eigene [Kontoeinstellung](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/blocking-command-line-pushes-that-expose-your-personal-email-address) prüft den neuesten Commit | ja, jeder noch nicht gepushte Commit (als öffentlich eingetragene Repos) |
+| **`push --all`, `--mirror`, gesperrte Branches** | sieht den Push-Befehl nicht an | nicht Teil davon; [Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) können Branches und Force-Pushes einschränken | ja (als öffentlich eingetragene Repos) |
 
 ## Was geprüft wird
 
-- **Commit:** hinzugefügte Zeilen auf 10 eingebaute Schlüsselmuster (Anthropic, OpenAI, ElevenLabs, GitHub, AWS, Twilio, privater Schlüssel auch PGP, Slack, Stripe live, Google API; `sk-` mitten in Wörtern wie `disk-encryption-…` zählt nicht) sowie konfigurierbar auf private E-Mail-Adressen, Telefonnummern und private Pfade (nur öffentliche Repos). In öffentlichen Repos muss der Autor zur noreply-Adresse passen.
+- **Commit:** hinzugefügte Zeilen auf 10 eingebaute Schlüsselmuster (Anthropic, OpenAI, ElevenLabs, GitHub, AWS, Twilio, privater Schlüssel auch PGP, Slack, Stripe live, Google API; `sk-` mitten in Wörtern wie `disk-encryption-…` zählt nicht) sowie konfigurierbar auf private E-Mail-Adressen, Telefonnummern und private Pfade (nur öffentliche Repos). Steht im selben Befehl vorher `git add`, zählen auch die Dateien, die es nennt, so wie sie auf der Platte liegen, neue eingeschlossen. Die Commit-Nachricht wird auf dieselben Muster geprüft, wenn sie ausgeschrieben im Befehl steht (`-m`, `--trailer`) oder in einer schon vorhandenen Datei (`-F`); was eine Variable oder `$(…)` hineinsetzt, sieht er nicht. In öffentlichen Repos muss der Autor zur noreply-Adresse passen.
 - **Sensible Dateinamen** (`sensitiveFilePatterns`, **Standard aus**): ganze Dateien, die ein Inhaltsmuster nicht trifft. Gestagte Namen (mit `-a` oder Pfaden: die geänderten Dateien) werden gegen Regexe geprüft und als `Sensitive file: <Pfad>` gemeldet; gelöschte Dateien zählen nicht. `"sensitiveFilePatterns": "default"` nimmt die empfohlene Liste (`.env` und `.env.*` außer `.example`/`.sample`/`.template`, `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`, `*.pem`, `*.p12`, `*.pfx`, `*.keychain`, `*.kdbx`, `.npmrc`, `.netrc`, `credentials.json`), eine eigene Regex-Liste geht auch, `[]` schaltet ab.
-- **Fehlalarme / Allowlist:** `allowPaths` in der Config (Regexe auf den Repo-Pfad) und `.waechter-ignore` in der Repo-Wurzel (je Zeile ein Glob wie `test/fixtures/**` – `**` beliebig tief, `*` ein Ordner, ohne `/` in jedem Ordner – oder `pattern:<Name>@<Glob>` für ein Muster, z. B. `pattern:Twilio SID@docs/*.md`; die Entropie-Prüfung heißt `High entropy`; `#` = Kommentar). Es zählt nur die **committete** Fassung von `.waechter-ignore`, und ein Commit, der sie anlegt oder ändert, fragt immer nach (`ignore list changed`), damit Claude den Wächter nicht unbemerkt stummschaltet.
-- **Push:** in öffentlichen Repos werden `--all`/`--mirror`, Wildcard-Refspecs, gesperrte Branches und Commits (auch mit `--tags`) mit falscher Autor-Adresse blockiert. Bei Refspecs zählen Quelle **und** Ziel (`HEAD:old`, `HEAD:refs/heads/old`, `+old`, `:old`, `--delete origin old`); ein leerer Push oder `HEAD` meint den aktuellen Branch. Bestimmte Remotes fragen immer nach; wer an ein anderes Remote als `origin` pusht (Name, `--repo` oder URL), dessen URL zählt zusätzlich.
-- **Force-Push** (`blockForcePush`, **Standard aus**): mit `true` blockieren öffentliche Repos `--force`, `-f` (auch `-uf`), `--force-with-lease`, `--force-if-includes` und `+ref`.
-- **Befehle lesen:** statt einer Regex zerlegt ein kleiner eigener Shell-Zerleger (`shell.mjs`, keine Abhängigkeiten) den Befehl: Anführungszeichen, `&&` `||` `;` `|` Zeilenumbruch, `( )`, `$( )`, Backticks, Heredocs, `VAR=x`, `env`, `sudo`, `time`, `nohup`, `cd` (auch in Unterkontexten) und `bash -c`/`sh -c`/`zsh -c` (bis 8 Ebenen). `gitargs.mjs` liest globale git-Optionen (`-C` mehrfach und in Anführungszeichen, `-c k=v`, `--git-dir`, `--work-tree`, `GIT_DIR=`), sodass genau das Repo geprüft wird, das git benutzen würde.
-- **Unklar** (offene Anführungszeichen, `eval`, Variable als Befehlsname oder Push-Argument, `cd "$X"`, Shell liest von stdin, `git -c alias.*`): wird streng behandelt, mit Erklärung. Öffentliches Repo: blockiert, sonst Rückfrage.
-- **„Unklar → deny“ trifft auch Nicht-git-Befehle:** Solange das aktuelle Verzeichnis ein öffentliches Repo ist, wird z. B. `eval "$(ssh-agent)"` mitgeblockt, weil der Wächter nicht ausschließen kann, dass es einen Push versteckt. Solche Befehle in einfache Schritte zerlegen oder außerhalb eines öffentlichen Repos ausführen.
-- **Andere Programme und Aliase:** Bekannte Wrapper (`env`, `command`, `sudo`, `time`, `nohup`, `nice`, `timeout`, `xargs`, `exec`, `caffeinate`, `arch`) werden ausgepackt und als git geprüft. Ein anderes Programm (außer reinen Text-Befehlen wie `echo`, `grep`, `cat`), dessen Argumente `git` gefolgt von `push`/`commit` enthalten (`find -exec git push …`, `python3 -c "os.system('git push …')"`), wird im öffentlichen Repo blockiert, sonst Rückfrage; das trifft auch harmlose Befehle, die es nur erwähnen. Heredoc-Inhalte werden nicht gelesen. Abgekürzte lange git-Optionen (`--mir`, `--force-w`) werden per eindeutigem Präfix aufgelöst (mehrdeutig = unklar), unbekannte Unterbefehle als Alias nachgeschlagen. Die eigenen git-Aufrufe des Wächters sind gehärtet: nur `user.*`, `author.*`, `committer.*`, `url.*`, `remote.*` aus `-c` werden weitergereicht, `core.fsmonitor=false` und `core.hooksPath=/dev/null` sind immer gesetzt, Diffs laufen mit `--no-ext-diff --no-textconv`, Variablen wie `GIT_EXTERNAL_DIFF` und `GIT_PAGER` werden entfernt.
-- **Geändertes Verhalten:** bisherige Umgehungen werden jetzt erkannt (`git -c … push`, `bash -c 'git push'`, `VAR=x git push`, `$(git push)`, Ziel eines Refspecs, `git commit -am`/`git commit <Pfade>`, `-c user.email=…`, `GIT_AUTHOR_EMAIL=…`, `--author=…`); beim Commit wird auch die Committer-Adresse geprüft. Lassen sich die zu pushenden Commits nicht lesen, fragt der Wächter nach.
+- **Fehlalarme / Allowlist:** `allowPaths` in der Config (Regexe auf den Repo-Pfad) und `.waechter-ignore` in der Repo-Wurzel (je Zeile ein Glob wie `test/fixtures/**` – `**` beliebig tief, `*` ein Ordner, ohne `/` in jedem Ordner – oder `pattern:<Name>@<Glob>` für ein Muster, z. B. `pattern:Twilio SID@docs/*.md`; die Entropie-Prüfung heißt `High entropy`; `#` = Kommentar). Es zählt nur die **committete** Fassung von `.waechter-ignore`, und ein `git commit`, der sie anlegt oder ändert, fragt vorher nach (`ignore list changed`). Steht `git add` im selben Befehl, vergleicht der Wächter die Datei selbst und fragt ebenfalls (`ignore list may change`), genauso, wenn der Befehl die Datei irgendwo außerhalb der Commit-Nachricht nennt. Er sieht keinen Schritt im selben Befehl, der die Datei ändert, ohne sie zu nennen (ein Skript, `git stash pop`), und keine Liste, die mit `git merge`, `git pull`, `git cherry-pick` oder `git rebase` hereinkommt. `git log -- .waechter-ignore` zeigt, wann sie geändert wurde.
 
-Öffentliche Repos: blockiert (deny). Sonst: Rückfrage (ask).
+Ein Fund wird im öffentlichen Repo **blockiert** (deny), überall sonst **fragt** Claude Code nach (ask).
+
+**Bei `git push`** in ein öffentliches Repo:
+
+| Was er findet | Urteil |
+|---|---|
+| `--all`, `--mirror`, ein Refspec mit Platzhalter, der Refspec `:` (alle Branches, die es auf beiden Seiten gibt) | blockiert |
+| ein Branch aus `blockedBranches`, als Quelle oder Ziel: `old`, `HEAD:old`, `+old`, `:old`, `--delete origin old` oder ein leerer Push, während er ausgecheckt ist | blockiert |
+| ein Force-Push, wenn `blockForcePush` auf `true` steht (**Standard aus**): `--force`, `-f`, `--force-with-lease`, `--force-if-includes`, `+ref` | blockiert |
+| noch nicht gepushte Commits, auch mit `--tags`, deren Autor- oder Committer-Adresse nicht zu `requiredEmailPattern` passt | blockiert; Rückfrage, wenn ein anderes, nicht als öffentlich eingetragenes Remote sie schon hat (privates Backup, Upstream eines Forks) |
+| ein annotiertes Tag, bei dem die Adresse des Erstellers nicht passt | blockiert, wenn der Push das Tag nennt; Rückfrage, wenn im Tag ein fremder Name steht |
+| dasselbe bei `--tags`, `--follow-tags` oder `push.followTags` | Rückfrage bei eigenen Tags (aktueller eigener Name oder eine Adresse aus `privateEmailPatterns`), denn welche es am Ziel schon gibt, sieht der Wächter nicht |
+| Commits oder Tags, die git nicht lesen kann | Rückfrage |
+
+Ein Remote aus `alwaysAskRepoPatterns` fragt immer nach, ob öffentlich oder nicht. Nennt der Befehl keinen Branch oder kein Remote, schlägt der Wächter nach, was git nehmen würde, [Einstellungen des Remotes eingeschlossen](docs/commands.de.md#wohin-ein-push-geht).
+
+**Befehle, die er nicht lesen kann**, gelten als unklar: im öffentlichen Repo blockiert, sonst Rückfrage, immer mit Grund. Beispiele sind `eval`, eine Variable als Befehl oder Push-Argument, `xargs git push` und ein Commit nach `git add` einer Datei, die erst derselbe Befehl anlegt. Im öffentlichen Repo trifft das auch Befehle, die nichts mit git zu tun haben, etwa `eval "$(ssh-agent)"`. Die ganze Liste, der Umgang mit Aliasen und anderen Programmen und was während der Prüfung starten kann: [Wie der Wächter Befehle liest](docs/commands.de.md).
+
+Scheitert die Prüfung selbst, fragt der Wächter nach und nennt den Grund.
 
 ## Schreibprüfung (optional)
 
 Mit `writeCheck` prüft der Hook auch `Write`, `Edit`, `MultiEdit` und `NotebookEdit`, und zwar nur den **neuen** Inhalt (bei Änderungen jeden eingesetzten Text einzeln) mit denselben Mustern wie beim Commit, bevor die Datei geschrieben wird.
 
 - Greift nur für Dateien in einem Git-Repo, das als öffentlich gilt (`publicRepoPatterns`) und das **nicht** von git ignoriert ist (`git check-ignore`). Eine `.env` aus der `.gitignore` ist also erlaubt. Kein Repo oder privates Repo: nichts passiert.
-- `writeCheck`: `"aus"` (Standard), `"warnen"` (Rückfrage), `"blocken"` (verweigert, Claude sieht den Grund). **Standard ist `aus`, damit sich bestehende Installationen nicht verschärfen**; zusätzlich muss der Matcher des Hooks um `Write|Edit|MultiEdit|NotebookEdit` erweitert werden.
+- `writeCheck`: `"off"` (Standard), `"ask"` (Rückfrage), `"block"` (verweigert, Claude sieht den Grund). Die älteren deutschen Namen `"aus"`, `"warnen"` und `"blocken"` gelten weiter; Versionen vor 0.3.0 kennen nur sie. Ohne das Plugin muss zusätzlich der Matcher des Hooks um `Write|Edit|MultiEdit|NotebookEdit` erweitert werden.
 - Ausnahmen: offensichtliche Platzhalter (`xxx`, `example`, `changeme`, `<...>`, lange Folgen gleicher Zeichen), Pfade aus `writeCheckIgnorePaths` (Regex auf den Repo-relativen Pfad, z. B. Test-Fixtures), Zeilen mit `waechter:erlaubt`, Binärinhalt und Inhalt über `writeCheckMaxBytes` (Standard 1000000).
 - Die Meldung nennt Musterart und Zeile; der Wert wird nie ausgegeben oder protokolliert, nur maskiert (erste 4 Zeichen + Länge). Sie weist auf Umgebungsvariable, ignorierte Datei oder Schlüsselbund hin.
 
@@ -73,8 +117,8 @@ Die festen Muster kennen nur bekannte Schlüsselformate. Mit `entropyCheck` such
 
 - **Kandidaten:** Ketten ab `entropyMinLength` (20) Zeichen aus Base64-/Hex-/URL-sicherem Alphabet. Die Shannon-Entropie wird mit einer Schwelle je Alphabet verglichen: `entropyHexThreshold` (3,0 Bit) für Hex, `entropyBase64Threshold` (4,8 Bit) für alles andere; kürzere Ketten können die volle Entropie nicht erreichen, daher wird die Schwelle mit `log2(min(Länge, Alphabet)) / log2(Alphabet)` skaliert.
 - **Kontext entscheidet:** Als *mögliches Geheimnis* zählt ein Fund nur nach einem Namen wie `key`, `token`, `secret`, `passw`, `auth`, `credential`, `session`, `cookie`, `salt` (`TOKEN=…`, `"client_secret": "…"`, `--token …`, `<password>…`, `Authorization: Bearer …`). Alles andere ist nur ein *Hinweis*: eine Zufallskette in einer anderen Zuweisung oder eine ab `entropyHintLength` (32) Zeichen ganz ohne Kontext. Hex-Ketten zählen nur nach einem Geheimnis-Namen.
-- **Nicht gemeldet:** Git-Hashes und Prüfsummen (Hex ohne Geheimnis-Namen, Namen wie `sha`, `commit`, `hash`, `digest`, `integrity`, `etag`), Integritätswerte `sha512-…`, UUIDs, Daten-URLs und Base64-Bilder/-Schriften, Platzhalter (`example`, `changeme`, `your-…`, `xxx`, `<…>`), Bezeichner, Wörter und Pfade (überwiegend wortartige Teile), Wiederholungen, öffentliche OpenSSH-Schlüssel, Namen mit `PUBLIC_KEY`/`publishable`, das Innere von PEM-Blöcken (Zertifikate; private Schlüssel findet das feste Muster), Lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.sum`, `*.lock`, …), `*.min.js`/`*.min.css`, `*.map`, Pfade aus `entropyIgnorePaths` und Zeilen mit `waechter:erlaubt`/`waechter:allow`.
-- **Stufen:** `"aus"` (**Standard**, bestehende Installationen ändern sich nicht), `"warnen"` (jeder Fund fragt nach), `"blocken"` (ein mögliches Geheimnis zählt wie ein festes Muster: im öffentlichen Repo blockiert, sonst Rückfrage; beim Schreiben gilt `writeCheck`). Hinweise fragen immer nur nach.
+- **Nicht gemeldet:** Git-Hashes und Prüfsummen (Hex ohne Geheimnis-Namen, Namen mit einem Teil wie `sha`, `commit`, `hash`, `digest`, `integrity`, `etag`: `password_hash` oder `commitSha`, aber nicht `SHARED_SECRET`), Integritätswerte `sha512-…`, UUIDs, Daten-URLs und Base64-Bilder/-Schriften, Platzhalter (`example`, `changeme`, `your-…`, `xxx`, `<…>`), Bezeichner, Wörter und Pfade (überwiegend wortartige Teile), Wiederholungen, öffentliche OpenSSH-Schlüssel, Namen mit dem Teil `public` oder `publishable` (`PUBLIC_KEY`, aber auch `PUBLIC_API_SECRET`), das Innere von PEM-Blöcken (Zertifikate; private Schlüssel findet das feste Muster), Lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `go.sum`, `*.lock`, …), `*.min.js`/`*.min.css`, `*.map`, Pfade aus `entropyIgnorePaths` und Zeilen mit `waechter:erlaubt`/`waechter:allow`.
+- **Stufen**, benannt wie bei der Schreibprüfung: `"off"` (**Standard**), `"ask"` (jeder Fund fragt nach), `"block"` (ein mögliches Geheimnis zählt wie ein festes Muster: im öffentlichen Repo blockiert, sonst Rückfrage; beim Schreiben gilt `writeCheck`). Hinweise fragen immer nur nach.
 - Die Meldung nennt Datei und Zeile und maskiert den Wert (erste 4 Zeichen + Länge); der Wert selbst wird nie ausgegeben.
 - **Gemessen:** Der Test-Korpus (`test/entropy.test.mjs`) enthält 50 erfundene Geheimnisse in realistischen Zuweisungen (Base62, Base64, Base64url und Hex, 20 bis 64 Zeichen, zur Laufzeit erzeugt) und 44 Zeilen, die nicht anschlagen dürfen (Git-Hashes, Prüfsummen, Integritätswerte, Lockfile-Zeilen, UUIDs, Base64-Bilder, lange Wörter, Bezeichner, Pfade, ein öffentlicher SSH-Schlüssel, Platzhalter, Zahlen). Ergebnis: **50/50 gefunden (100 %), 0/44 Fehlalarme**; der Test verlangt mindestens 90 % und höchstens 2. Bei Zufallsketten von 20 Zeichen entgehen etwa 3 % (meist, weil sie wortartig aussehen), ab 32 Zeichen unter 1 %.
 
@@ -110,11 +154,11 @@ Letzte 5 Fälle:
 …
 ```
 
-Der Bericht zeigt Summen je Entscheidung, Regel und Repo, eine kleine Textgrafik je Tag, die letzten 10 Fälle und Regeln, die besonders oft warnen (mindestens 5 Warnungen und ein Viertel aller Warnungen: Kandidaten für eine Ausnahme). Kaputte Zeilen werden übersprungen und gezählt. `--tage 0` nimmt alles. `--leeren` verschiebt das Protokoll (alle Generationen) nach `audit.jsonl….sicherung-<Zeit>`, statt es zu löschen. Über npm installiert geht auch `waechter report`.
+Der Bericht zeigt Summen je Entscheidung, Regel und Repo, eine kleine Textgrafik je Tag, die letzten 10 Fälle und Regeln, die besonders oft warnen (mindestens 5 Warnungen und ein Viertel aller Warnungen: Kandidaten für eine Ausnahme). Kaputte Zeilen werden übersprungen und gezählt. `--tage 0` nimmt alles. `--leeren` verschiebt das Protokoll (alle Generationen) nach `audit.jsonl….sicherung-<Zeit>`, statt es zu löschen.
 
 ## Installation
 
-Benötigt Node 18+ (`node` im `PATH`) und git.
+Benötigt Node 18+ (`node` im `PATH`) und git. Der Wächter ist nicht auf npm: Das Paket namens `waechter` dort ist ein anderes Projekt, den Hook also nicht mit `npx waechter` starten.
 
 ### Als Plugin
 
@@ -125,7 +169,7 @@ In Claude Code:
 /plugin install waechter@waechter
 ```
 
-Danach Claude Code neu starten (oder `/reload-plugins`) und mit `/hooks` prüfen, ob der `PreToolUse`-Hook erscheint. Der Matcher des Plugins enthält bereits `Write|Edit|MultiEdit|NotebookEdit`, für die Schreibprüfung genügt also `writeCheck` in der Konfiguration; solange er auf `aus` steht (Standard), gehen Schreibzugriffe unverändert durch. Eine Ausnahme: Lässt sich die Konfigurationsdatei nicht lesen, fragt der Wächter auch bei Schreibzugriffen nach.
+Danach Claude Code neu starten (oder `/reload-plugins`) und mit `/hooks` prüfen, ob der `PreToolUse`-Hook erscheint. Der Matcher des Plugins enthält bereits `Write|Edit|MultiEdit|NotebookEdit`, für die Schreibprüfung genügt also `writeCheck` in der Konfiguration; solange er auf `off` steht (Standard), gehen Schreibzugriffe unverändert durch. Eine Ausnahme: Lässt sich die Konfigurationsdatei nicht lesen, fragt der Wächter auch bei Schreibzugriffen nach.
 
 Die Konfiguration gehört **nicht** zum Plugin: Sie bleibt unter `~/.config/waechter/config.json`. Wer den Hook vorher von Hand eingetragen hat, entfernt diesen Eintrag aus `settings.json`, sonst wird jeder Befehl doppelt geprüft.
 
@@ -139,15 +183,15 @@ node commit-guard/waechter.mjs init     # zeigt die Änderung an ~/.claude/setti
 node commit-guard/waechter.mjs doctor   # prüft alles und macht einen Selbsttest
 ```
 
-**`waechter init`** trägt den Hook in die `settings.json` von Claude Code ein und legt eine Start-Konfiguration `{ "publicRepoPatterns": [] }` an, falls noch keine da ist (nichts über den Standard hinaus; alle Schlüssel erklärt `config.example.json`).
+**`waechter init`** trägt den Hook in die `settings.json` von Claude Code ein und legt eine Start-Konfiguration `{ "publicRepoPatterns": [] }` an, falls noch keine da ist (nichts über den Standard hinaus; alle Schlüssel zeigt `config.example.json`).
 
-- Zeigt zuerst genau, was sich ändern würde (Diff), und schreibt erst nach Bestätigung oder mit `--ja`/`--yes`. `--trocken`/`--dry-run` schreibt nie.
+- Zeigt zuerst genau, was sich ändern würde (Diff), und schreibt erst nach Bestätigung oder mit `--yes` (`--ja`). `--dry-run` (`--trocken`) schreibt nie.
 - Vor der Änderung liegt eine Kopie daneben (`settings.json.waechter-backup-<Zeit>`).
 - Andere Hooks, ihre Reihenfolge und unbekannte Felder bleiben, wie sie sind. Ein vorhandener Wächter-Eintrag wird erkannt (kein Doppel; es zählt nur ein Eintrag, der genau `node "…/waechter.mjs"` oder `waechter` lautet). Eine verlinkte `settings.json` bleibt ein Symlink. Kaputtes JSON führt zum Abbruch mit klarer Meldung statt zum Überschreiben.
-- `waechter init --entfernen` (`--remove`) nimmt genau den eigenen Eintrag wieder heraus.
-- Einstellungsordner: `--ziel <ordner>` (`--target`), sonst `WAECHTER_CLAUDE_DIR`, sonst `CLAUDE_CONFIG_DIR`, sonst `~/.claude`. Konfiguration: `--config <datei>`, sonst der übliche Pfad (siehe unten). Der Pfad zum Wächter darf kein `"`, `$`, `` ` `` und (außer unter Windows) kein `\` enthalten, weil Claude Code den Hook über eine Shell startet. `--matcher` setzt den Matcher (Standard `Bash`; für die Schreibprüfung `Bash|Write|Edit|MultiEdit|NotebookEdit`).
+- `waechter init --remove` (`--entfernen`) nimmt genau den eigenen Eintrag wieder heraus.
+- Einstellungsordner: `--target <ordner>` (`--ziel`), sonst `WAECHTER_CLAUDE_DIR`, sonst `CLAUDE_CONFIG_DIR`, sonst `~/.claude`. Konfiguration: `--config <datei>`, sonst der übliche Pfad (siehe unten). Der Pfad zum Wächter darf kein `"`, `$`, `` ` `` und (außer unter Windows) kein `\` enthalten, weil Claude Code den Hook über eine Shell startet. `--matcher` setzt den Matcher (Standard `Bash`; für die Schreibprüfung `Bash|Write|Edit|MultiEdit|NotebookEdit`).
 
-**`waechter doctor`** prüft Node-Version, git, ob die `settings.json` lesbar ist und den Hook für `Bash` enthält, ob der Skriptpfad existiert, und jedes Feld der Konfiguration (falsche Typen und ungültige Regexe sind Fehler, unbekannte Felder Warnungen). Danach füttert er den Hook in einem temporären Repo mit zwei erfundenen Eingaben (ein harmloses `git status` muss durchgehen, ein Commit mit erfundenem Schlüssel in einem öffentlichen Repo muss geblockt werden). Jede Zeile ist ✓, ⚠ oder ✗, zu jedem Fehler gibt es einen Satz, wie man ihn behebt. Er sucht den Eintrag in `settings.json`, meldet beim Plugin also einen fehlenden Hook. Exit-Code 0 (alles gut) oder 1 (Probleme); `--json` für maschinenlesbare Ausgabe. doctor schreibt nichts außerhalb eines Temp-Ordners.
+**`waechter doctor`** prüft Node-Version, git, ob die `settings.json` lesbar ist und den Hook für `Bash` enthält, ob der Skriptpfad existiert, und jedes Feld der Konfiguration (falsche Typen und ungültige Regexe sind Fehler, unbekannte Felder Warnungen). Er warnt, wenn das PowerShell-Werkzeug von Claude an sein kann, denn dessen Befehle werden nicht geprüft. Danach füttert er den Hook in einem temporären Repo mit zwei erfundenen Eingaben (ein harmloses `git status` muss durchgehen, ein Commit mit erfundenem Schlüssel in einem öffentlichen Repo muss geblockt werden). Jede Zeile ist ✓, ⚠ oder ✗, zu jedem Fehler gibt es einen Satz, wie man ihn behebt. Mit dem Plugin braucht es keinen Eintrag in `settings.json`: `doctor` erkennt, dass das Plugin an ist, und testet die installierte Kopie. Ist beides da, warnt er. Exit-Code 0 (alles gut) oder 1 (Probleme); `--json` für maschinenlesbare Ausgabe. doctor schreibt nichts außerhalb eines Temp-Ordners.
 
 Ohne Unterbefehl ist `waechter.mjs` der Hook und liest den Werkzeugaufruf von stdin.
 
@@ -170,9 +214,21 @@ Repo klonen und in `~/.claude/settings.json` einen `PreToolUse`-Hook mit Matcher
 }
 ```
 
+**Kann der Hook nicht starten** (kein `node` im `PATH`, falscher Pfad) oder überschreitet er das Zeitlimit, macht Claude Code ohne ihn weiter und zeigt nur einen Hinweis. Mit `"onFailure": "block"` neben `"command"` [verweigert es den Befehl stattdessen](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails); das braucht laut Doku Claude Code 2.1.295 oder neuer. Weder das Plugin noch `init` setzt es, weil ohne `node` sonst jeder Bash-Befehl blockiert wäre. Nach dem Verschieben des Ordners `waechter doctor` ausführen: Er findet einen falschen Pfad.
+
 ### Windows
 
-Claude Code führt Bash-Befehle unter Windows über Git Bash aus, der Zerleger liest daher POSIX-Syntax. Windows-Pfade in Anführungszeichen setzen (`git -C "C:\work\repo" push`) oder Git-Bash-Schreibweise (`/c/work/repo`) nutzen. Hook in `%USERPROFILE%\.claude\settings.json`: Befehl `node "%USERPROFILE%\tools\commit-guard\waechter.mjs"` ([JSON-Beispiel](README.md#windows)). Standard-Konfiguration: `%USERPROFILE%\.config\waechter\config.json`.
+**Das PowerShell-Werkzeug ausschalten, sonst können Commits und Pushes ungeprüft laufen.** Unter Windows hat Claude Code ein eigenes [PowerShell-Werkzeug](https://code.claude.com/docs/en/tools-reference#powershell-tool). Mit installiertem Git Bash ist es bei claude.ai- und Console-Konten standardmäßig an, und Claude nutzt es dann bevorzugt; ohne Git Bash gibt es das Bash-Werkzeug gar nicht. Der Wächter prüft nur Bash-Befehle. Deshalb [Git for Windows](https://git-scm.com/downloads/win) installieren (enthält Git Bash) und in `settings.json` eintragen:
+
+```json
+{
+  "env": { "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0" }
+}
+```
+
+`waechter doctor` warnt, wenn der Eintrag fehlt. All das stammt aus der Claude-Code-Doku und wurde nicht auf einem Windows-Rechner ausprobiert.
+
+Befehle des Bash-Werkzeugs führt Claude Code über Git Bash aus, der Zerleger liest daher POSIX-Syntax. Windows-Pfade in Anführungszeichen setzen (`git -C "C:\work\repo" push`) oder Git-Bash-Schreibweise (`/c/work/repo`, auch `/cygdrive/c/work/repo`) nutzen. `waechter init` trägt den Hook mit vollem Pfad ein. Von Hand in `%USERPROFILE%\.claude\settings.json`: Befehl `node "$HOME/tools/commit-guard/waechter.mjs"` ([JSON-Beispiel](README.md#windows)). Im Befehl `$HOME` nehmen: `%USERPROFILE%` ersetzt nur cmd.exe, Claude Code startet Hooks aber über Git Bash oder PowerShell. Standard-Konfiguration: `%USERPROFILE%\.config\waechter\config.json`. Die Datei darf mit einem BOM beginnen oder UTF-16 sein, wie Windows PowerShell 5.1 sie schreibt.
 
 ## Konfiguration
 
@@ -192,13 +248,13 @@ Das reicht für den Anfang; das eigene öffentliche Repo eintragen:
 
 Jeder Eintrag ist eine Regex, die in der URL von `origin` gesucht wird (`git remote get-url origin`); `your-user/` trifft also alle eigenen Repos. In diesen Repos wird bei Funden blockiert statt gefragt, die Push-Regeln gelten, und Commits brauchen eine `noreply`-Adresse von GitHub als Autor (änderbar mit `requiredEmailPattern`).
 
-Alle anderen Schlüssel sind optional. [`config.example.json`](config.example.json) zeigt jeden davon; nur die nötigen übernehmen, denn die Werte dort sind Platzhalter, und die Datei schaltet `sensitiveFilePatterns` ein (Standard aus). Die meisten Schlüssel sind Listen von Regex-Texten, die übrigen Schalter (`true`/`false`), Zahlen oder einzelne Texte; falsche Typen meldet `waechter doctor`. Ohne Konfiguration laufen nur die 10 eingebauten Schlüsselmuster, und kein Repo gilt als öffentlich.
+Alle anderen Schlüssel sind optional. [`config.example.json`](config.example.json) zeigt jeden davon, und `DEFAULT_CONFIG` in [`waechter.mjs`](waechter.mjs) erklärt ihn in einer Zeile (englisch); nur die nötigen übernehmen, denn die Werte dort sind Platzhalter, und die Datei schaltet `sensitiveFilePatterns` ein (Standard aus). Die meisten Schlüssel sind Listen von Regex-Texten, die übrigen Schalter (`true`/`false`), Zahlen oder einzelne Texte; falsche Typen meldet `waechter doctor`. Ein Wert, der eine Prüfung ausfallen ließe oder still umschalten würde (unbekannte Stufe, Text statt Liste, ungültige Regex), gilt als kaputte Konfiguration: Bis er berichtigt ist, nennt der Wächter das Feld und fragt vor jedem Commit, Push und Schreibzugriff nach. Ohne Konfiguration laufen nur die 10 eingebauten Schlüsselmuster, und kein Repo gilt als öffentlich.
 
-Große Diffs: Ist der gestagte Diff (oder das Push-Log) größer als `maxDiffMegabytes` (Standard 20) oder braucht git länger als 10 s, geht der Wächter nicht stillschweigend durch, sondern fragt nach: „diff too large or too slow to scan, check manually“. Damit große Commits prüfbar bleiben, nimmt `skipScanPaths` (Standard leer, optional) Git-Globs wie `**/package-lock.json` oder `**/*.min.js`, die vom Commit-Scan ausgenommen werden. Übersprungene Pfade werden gar nicht geprüft, daher sparsam einsetzen.
+Große Diffs: Ist der gestagte Diff (oder das Push-Log) größer als `maxDiffMegabytes` (Standard 20) oder braucht git länger als 10 s, geht der Wächter nicht stillschweigend durch, sondern fragt nach: „diff too large or too slow to scan, check manually“. Damit große Commits prüfbar bleiben, nimmt `skipScanPaths` (Standard leer, optional) Git-Globs wie `**/package-lock.json` oder `**/*.min.js`, die vom Commit-Scan ausgenommen werden. Die Globs gelten ab der Repo-Wurzel, egal in welchem Ordner der Commit läuft. Kann git den Diff gar nicht liefern, fragt der Wächter ebenfalls nach. Dateien, die git als binär behandelt (NUL-Byte, UTF-16, `-diff` in `.gitattributes`), werden als Text geprüft und zählen zur Grenze; Text in gepackten Formaten (zip, docx, die meisten PDFs) sieht die Prüfung nicht. Übersprungene Pfade werden gar nicht geprüft, daher sparsam einsetzen.
 
 ## Tests
 
-`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/setup.test.mjs` (Zusammenführen der Einstellungen ohne Dateisystem), `test/cli.test.mjs` (`init`/`doctor`, Heimatordner auf einen Temp-Ordner umgebogen, nie die echte `~/.claude`), `test/entropy.test.mjs` und `test/entropy-check.test.mjs` (Entropie-Prüfung mit Korpus), `test/audit.test.mjs` (Protokoll und Bericht, immer in einem Temp-Ordner). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
+`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` und `test/scope.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/setup.test.mjs` (Zusammenführen der Einstellungen ohne Dateisystem), `test/cli.test.mjs` (`init`/`doctor`, Heimatordner auf einen Temp-Ordner umgebogen, nie die echte `~/.claude`), `test/entropy.test.mjs` und `test/entropy-check.test.mjs` (Entropie-Prüfung mit Korpus), `test/audit.test.mjs` (Protokoll und Bericht, immer in einem Temp-Ordner). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
 
 ## Lizenz
 
