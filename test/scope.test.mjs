@@ -315,6 +315,24 @@ test('commit --pathspec-from-file scans the working tree like -a', () => {
   for (const o of ['--pathspec-from-file=list', '--pathspec-from-file list', '--pathspec-fr=list', '--pathspec-from-file=-']) assert.equal(decision(`git commit -m x ${o}`, d), 'deny', o)
 })
 
+test('xargs git push/commit is unclear, because the words from its input are unknown', () => {
+  const d = editedKey()
+  g(d, 'branch', 'xargs')
+  g(d, 'config', 'alias.po', 'push origin')
+  g(d, 'config', 'alias.sh', '!git push origin')
+  for (const cmd of ["git for-each-ref --format='%(refname:short)' refs/heads | xargs git push origin", 'git branch | xargs -n1 git push origin', 'echo --all | xargs git push', 'echo push --all origin | xargs git',
+    'echo src/a.js | xargs git commit -m x', 'echo x src/a.js | xargs git commit -m', 'echo old | sudo xargs git push origin', 'echo old | /usr/bin/xargs git push origin', 'echo old | \\xargs git push origin',
+    "bash -c 'echo old | xargs git push origin'", 'echo old | xargs git po', 'echo old | xargs git sh', 'echo old | xargs -I{} git push origin {}', "echo old | xargs -I{} sh -c 'git push origin {}'", "echo src/a.js | xargs -I{} sh -c 'git commit {} -m x'"]) {
+    const v = run(cmd, d)
+    assert.equal(v?.decision, 'deny', cmd)
+    assert.match(v.reason, /cannot read this command safely.*xargs/i, cmd)
+  }
+  for (const cmd of ['git branch | xargs git push origin', 'echo a.txt | xargs git commit -m x']) assert.equal(decision(cmd, mk(PRIVATE)), 'ask', cmd)
+  assert.match(run('echo x | xargs git push origin old', d)?.reason ?? '', /blocked list/)
+  for (const cmd of ['git ls-files -m | xargs git add', 'git branch | xargs git log --oneline && git push origin main', "git ls-files '*.md' | xargs grep -l 'git commit'", 'ls | xargs rm; git push origin main', 'git push origin xargs', 'man xargs && git commit -m xargs'])
+    assert.equal(run(cmd, d), undefined, cmd)
+})
+
 // ---- git push/commit inside the arguments of something else
 test('paths and addresses that contain git and push/commit are no hidden git call', () => {
   const d = mk(PUBLIC)
