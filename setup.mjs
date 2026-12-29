@@ -144,7 +144,7 @@ export function lineDiff(before, after) {
 // Expected type per config key. Unknown keys are reported as warnings, not errors,
 // so a config written for a newer waechter still passes.
 const POSITIVE_NUMBERS = ['maxDiffMegabytes', 'writeCheckMaxBytes', 'entropyHexThreshold', 'entropyBase64Threshold', 'entropyMinLength', 'entropyHintLength', 'auditMaxBytes']
-const BOOLEANS = ['blockForcePush', 'auditLog', 'auditAllowed', 'auditFullPath']
+const BOOLEANS = ['blockForcePush', 'auditLog', 'auditAllowed', 'auditFullPath', 'outwardActions']
 
 /**
  * Checks a parsed config object field by field.

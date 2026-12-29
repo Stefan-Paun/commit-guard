@@ -16,9 +16,9 @@ export const DECISIONS = { deny: 'geblockt', ask: 'gewarnt', allow: 'erlaubt' }
 export const RULES = new Set([
   'geheimnis', 'entropie', 'sensible-datei', 'ausnahmeliste', 'private-email', 'telefonnummer', 'privater-pfad', 'identitaet', 'diff-zu-gross', 'diff-unlesbar',
   'all-mirror', 'wildcard-refspec', 'gesperrter-branch', 'force-push', 'push-unlesbar', 'push-identitaet', 'immer-fragen',
-  'schreibpruefung', 'verstecktes-git', 'unklarer-befehl', 'pruefung-fehlgeschlagen', 'keine', 'sonstiges',
+  'schreibpruefung', 'verstecktes-git', 'unklarer-befehl', 'veroeffentlichen', 'fremdes-remote', 'pruefung-fehlgeschlagen', 'keine', 'sonstiges',
 ])
-export const KINDS = new Set(['git push', 'git commit', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'anderes Programm', 'unklar', 'hook', 'sonstiges'])
+export const KINDS = new Set(['git push', 'git commit', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'gh', 'npm publish', 'git remote', 'anderes Programm', 'unklar', 'hook', 'sonstiges'])
 export const NO_REPO = '(kein Repo)'
 const LIMITS = { zeit: 40, entscheidung: 12, regel: 40, repo: 120, befehl: 30 }
 const FULL_PATH_LIMIT = 400

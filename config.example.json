@@ -20,6 +20,8 @@
   "entropyBase64Threshold": 4.8,
   "entropyMinLength": 20,
   "entropyHintLength": 32,
+  "outwardActions": false,
+  "trustedRemotePatterns": ["^(https://|git@)github\\.com[:/]your-user/"],
   "auditLog": true,
   "auditDir": "",
   "auditAllowed": false,

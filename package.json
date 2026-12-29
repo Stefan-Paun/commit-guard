@@ -4,6 +4,9 @@
   "description": "Claude Code PreToolUse hook that checks git commit/push for secrets, private emails and risky branches",
   "type": "module",
   "bin": { "waechter": "waechter.mjs" },
-  "scripts": { "test": "node --test test/waechter.test.mjs test/shell.test.mjs test/gitargs.test.mjs test/check.test.mjs test/scope.test.mjs test/write-check.test.mjs test/hardening.test.mjs test/dateien-ignore.test.mjs test/setup.test.mjs test/cli.test.mjs test/entropy.test.mjs test/entropy-check.test.mjs test/audit.test.mjs test/version.test.mjs test/config-kaputt.test.mjs" },
+  "scripts": {
+    "messen": "node messung/messen.mjs",
+    "test": "node --test test/waechter.test.mjs test/shell.test.mjs test/gitargs.test.mjs test/check.test.mjs test/scope.test.mjs test/write-check.test.mjs test/hardening.test.mjs test/dateien-ignore.test.mjs test/setup.test.mjs test/cli.test.mjs test/entropy.test.mjs test/entropy-check.test.mjs test/audit.test.mjs test/version.test.mjs test/config-kaputt.test.mjs test/outward.test.mjs test/messung.test.mjs"
+  },
   "license": "MIT"
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `outwardActions` (off by default): asks before `gh pr create`, `gh release create`, `gh gist create`, `gh repo create --public`, `gh repo edit --visibility public` and `npm publish`, and before `git remote add`/`set-url` with an address that matches none of `trustedRemotePatterns` (#9).
+- `npm run messen`: hit rate, false alarms and run time, measured with a fixed list of made-up commands. The READMEs show the numbers, bad ones included (#21).
+
 ## 0.3.0
 
 ### Upgrading from 0.2.1

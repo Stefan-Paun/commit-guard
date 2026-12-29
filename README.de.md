@@ -52,7 +52,7 @@ Der Wächter ist für Versehen da. Er ist kein Schloss gegen einen Agenten oder 
 - **Befehle aus dem [PowerShell-Werkzeug](https://code.claude.com/docs/en/tools-reference#powershell-tool) von Claude Code werden ebenfalls nicht geprüft.** Unter Windows ist dieses Werkzeug meist an: siehe [Windows](#windows).
 - **Die Push-Prüfung liest keinen Inhalt.** Sie sieht Branches, Optionen und Adressen an. Ein Schlüssel, der schon in einem Commit steckt, etwa in einem von Hand gemachten, geht beim Push durch. Commits in Submodulen, die ein Push mit hochlädt (`--recurse-submodules`), sieht sie gar nicht an.
 - **Commits, die ohne `git commit` entstehen, werden nicht durchsucht**: `git merge`, `git rebase`, `git cherry-pick`, `git revert` und `git am`, auch mit `--continue`.
-- **Veröffentlichen ohne `git push` wird nicht geprüft**: `gh repo create --push`, `gh repo edit --visibility public`, `gh gist create` oder der Text von Tags und Pull Requests.
+- **Veröffentlichen ohne `git push` wird standardmäßig nicht geprüft**: `gh repo create --push`, `gh repo edit --visibility public`, `gh gist create`. Mit [`outwardActions`](#andere-aktionen-optional) fragt der Wächter vor den häufigsten nach. Der Text von Tags und Pull Requests wird nie durchsucht.
 - **Er schaut hin, bevor der Befehl läuft.** Dateien zählen so, wie sie in diesem Moment sind: Bei `npm run build && git add -A && git commit …` sieht der Wächter nicht, was der Build ändert. Auch die meisten anderen Schritte derselben Zeile sieht er nicht, zum Beispiel die Autor-Adressen bei `git merge x && git push`. [Diese verfolgt er](docs/commands.de.md#frühere-schritte-im-selben-befehl).
 - **Nicht als öffentlich eingetragene Repos** haben keine Push-Regeln, und bei einem Fund fragt er nur.
 - **Er kennt 10 Schlüsselformate.** Andere Geheimnisse findet nur die [Entropie-Prüfung](#entropie-prüfung-optional), und die ist standardmäßig aus.
@@ -100,6 +100,22 @@ Ein Remote aus `alwaysAskRepoPatterns` fragt immer nach, ob öffentlich oder nic
 
 Scheitert die Prüfung selbst, fragt der Wächter nach und nennt den Grund.
 
+### Andere Aktionen (optional)
+
+Auch ohne `git push` kann etwas öffentlich werden, und ein neues Remote kann den nächsten Push woandershin schicken. Mit `"outwardActions": true` (**Standard aus**) fragt der Wächter in jedem Repo vor diesen Befehlen nach und nennt den Befehl und sein Ziel:
+
+| Befehl | Rückfrage |
+|---|---|
+| `gh pr create`, `gh release create`, `gh gist create` | immer (auch einen geheimen Gist kann jeder lesen, der den Link hat) |
+| `gh repo create` | mit `--public` |
+| `gh repo edit` | mit `--visibility public` oder einer Variable |
+| `npm publish` | außer mit `--dry-run` |
+| `git remote add <name> <url>`, `git remote set-url <name> <url>` | wenn die URL zu keinem Eintrag in `trustedRemotePatterns` passt oder eine Variable enthält |
+
+`trustedRemotePatterns` (Standard leer: jede neue Adresse fragt nach) ist eine Liste von Regexen, die in der URL gesucht werden. Host und eigenes Konto angeben, vom Anfang an: `"^(https://|git@)github\\.com[:/]your-user/"`. Zugangsdaten in der URL (`https://user:token@…`) zählen beim Vergleich nicht und werden nicht angezeigt.
+
+Der Wächter fragt hier nur nach; was veröffentlicht würde, liest er nicht. Andere Wege deckt er nicht ab, zum Beispiel `gh api`, andere Paketmanager, `npx npm publish`, `find -exec`, ein `git push` direkt an eine URL, `gh repo create --private --push`, ein Skript, das diese Befehle aufruft, oder eine Adresse, die `git config` setzt. Solange die Konfiguration kaputt ist, ist diese Prüfung aus.
+
 ## Schreibprüfung (optional)
 
 Mit `writeCheck` prüft der Hook auch `Write`, `Edit`, `MultiEdit` und `NotebookEdit`, und zwar nur den **neuen** Inhalt (bei Änderungen jeden eingesetzten Text einzeln) mit denselben Mustern wie beim Commit, bevor die Datei geschrieben wird.
@@ -121,6 +137,30 @@ Die festen Muster kennen nur bekannte Schlüsselformate. Mit `entropyCheck` such
 - **Stufen**, benannt wie bei der Schreibprüfung: `"off"` (**Standard**), `"ask"` (jeder Fund fragt nach), `"block"` (ein mögliches Geheimnis zählt wie ein festes Muster: im öffentlichen Repo blockiert, sonst Rückfrage; beim Schreiben gilt `writeCheck`). Hinweise fragen immer nur nach.
 - Die Meldung nennt Datei und Zeile und maskiert den Wert (erste 4 Zeichen + Länge); der Wert selbst wird nie ausgegeben.
 - **Gemessen:** Der Test-Korpus (`test/entropy.test.mjs`) enthält 50 erfundene Geheimnisse in realistischen Zuweisungen (Base62, Base64, Base64url und Hex, 20 bis 64 Zeichen, zur Laufzeit erzeugt) und 44 Zeilen, die nicht anschlagen dürfen (Git-Hashes, Prüfsummen, Integritätswerte, Lockfile-Zeilen, UUIDs, Base64-Bilder, lange Wörter, Bezeichner, Pfade, ein öffentlicher SSH-Schlüssel, Platzhalter, Zahlen). Ergebnis: **50/50 gefunden (100 %), 0/44 Fehlalarme**; der Test verlangt mindestens 90 % und höchstens 2. Bei Zufallsketten von 20 Zeichen entgehen etwa 3 % (meist, weil sie wortartig aussehen), ab 32 Zeichen unter 1 %.
+
+## Gemessen
+
+`npm run messen` schickt eine feste Liste erfundener Befehle ([`messung/korpus.json`](messung/korpus.json)) durch die Prüfung, einmal in einem öffentlichen und einmal in einem privaten Temp-Repo. Ausgeführt werden sie nie. Gemessen mit waechter 0.3.0, Node 22.24.0, Linux und git 2.43.0:
+
+| | Öffentliches Repo | Privates Repo |
+|---|---|---|
+| Fälle, die er laut dieser README erkennen muss | 54 von 54 (52 blockiert, 2 Rückfragen) | 32 von 32 (alles Rückfragen) |
+| Fehlalarme bei 154 alltäglichen Befehlen | **6 (alle blockiert)** | **6 (alles Rückfragen)** |
+
+| Laufzeit des ganzen Hooks | Median | 95 % |
+|---|---|---|
+| Befehl ohne git | 40 ms | 44 ms |
+| `git commit` | 72 ms | 75 ms |
+| `git push` | 83 ms | 87 ms |
+
+Der Hook startet vor jedem Bash-Befehl, die erste Zeile kommt also bei jedem dazu. Die sechs Fehlalarme:
+
+- `git push -u origin "$(git branch --show-current)"` und dasselbe mit dem Branch in einer Variable
+- `cd "$(git rev-parse --show-toplevel)" && git add -A && git commit …`
+- `npm test -- --grep "git commit"` und `python3 -c "print('git commit, then git push')"`
+- `eval "$(ssh-agent)"`
+
+Die Liste wurde für dieses Projekt geschrieben, mit Blick auf die dokumentierten Fälle: Sie zeigt, dass der Wächter seine Zusagen hält, nicht, wie viele echte Lecks er fände. Die Zeiten stammen aus einem kleinen Demo-Repo (je 40 Läufe) und wachsen mit der Größe des Diffs. Selbst nachmessen: `npm run messen` in einem Klon, maschinenlesbar mit `npm run -s messen -- --json`. Das braucht kein Netz und liest die eigene Konfiguration nicht.
 
 ## Protokoll und `waechter report`
 
@@ -254,7 +294,7 @@ Große Diffs: Ist der gestagte Diff (oder das Push-Log) größer als `maxDiffMeg
 
 ## Tests
 
-`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` und `test/scope.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/setup.test.mjs` (Zusammenführen der Einstellungen ohne Dateisystem), `test/cli.test.mjs` (`init`/`doctor`, Heimatordner auf einen Temp-Ordner umgebogen, nie die echte `~/.claude`), `test/entropy.test.mjs` und `test/entropy-check.test.mjs` (Entropie-Prüfung mit Korpus), `test/audit.test.mjs` (Protokoll und Bericht, immer in einem Temp-Ordner). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
+`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` und `test/scope.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/setup.test.mjs` (Zusammenführen der Einstellungen ohne Dateisystem), `test/cli.test.mjs` (`init`/`doctor`, Heimatordner auf einen Temp-Ordner umgebogen, nie die echte `~/.claude`), `test/entropy.test.mjs` und `test/entropy-check.test.mjs` (Entropie-Prüfung mit Korpus), `test/audit.test.mjs` (Protokoll und Bericht, immer in einem Temp-Ordner), `test/outward.test.mjs` (andere Aktionen), `test/messung.test.mjs` ([Messung](#gemessen), ohne die Laufzeiten). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
 
 ## Lizenz
 

@@ -10,6 +10,7 @@ import { parseGit, parseAddArgs, parseCommitArgs, parsePushArgs, parseRefspec, r
 import { fileURLToPath } from 'node:url'
 import { scanEntropyDiff, scanEntropyText, isGeneratedFile, entropyOptions, mask, ENTROPY_DEFAULTS } from './entropy.mjs'
 import { makeEntry, writeEntry, NO_REPO } from './audit.mjs'
+import { publishAction, remoteAction, checkOutward } from './outward.mjs'
 
 // Built-in secret patterns (checked on added diff lines only)
 export const SECRET_PATTERNS = [
@@ -64,6 +65,8 @@ export const DEFAULT_CONFIG = {
   entropyBase64Threshold: ENTROPY_DEFAULTS.base64Threshold, // bits per character for base64 strings of 64+ characters (scaled for shorter ones)
   entropyMinLength: ENTROPY_DEFAULTS.minLength, // shorter strings are never checked
   entropyHintLength: ENTROPY_DEFAULTS.hintLength, // minimum length of a hint without any context
+  outwardActions: false, // ask before commands that publish without git push (gh pr/release/gist/repo, npm publish) or set a remote address
+  trustedRemotePatterns: [], // regexes; with outwardActions, `git remote add/set-url` to a matching address does not ask
   auditLog: true, // local log of warnings/blocks for `waechter report`; false switches it off completely
   auditDir: '', // folder of the log; empty = $XDG_DATA_HOME/waechter or ~/.local/share/waechter
   auditAllowed: false, // also log allowed git push/commit (and checked writes)
@@ -101,7 +104,7 @@ export class ConfigError extends Error {
 }
 
 export const REGEX_LISTS = ['publicRepoPatterns', 'alwaysAskRepoPatterns', 'privateEmailPatterns', 'privatePathPatterns', 'phonePatterns',
-  'sensitiveFilePatterns', 'allowPaths', 'writeCheckIgnorePaths', 'entropyIgnorePaths']
+  'sensitiveFilePatterns', 'allowPaths', 'writeCheckIgnorePaths', 'entropyIgnorePaths', 'trustedRemotePatterns']
 export const STRING_LISTS = ['blockedBranches', 'skipScanPaths']
 export const LEVEL_FIELDS = ['writeCheck', 'entropyCheck']
 export const LEVEL_NAMES = '"off", "ask" or "block"'
@@ -902,6 +905,7 @@ export function check(input, config, info) {
   const newTags = [] // { ctx }: every `git tag` so far that makes an annotated tag, for a push that follows
   const settings = [] // `key=value`: what `git config` and `git remote` commands so far write, for a push or commit that follows
   const adds = [] // parseAddArgs() and { ctx } of every `git add` so far, for a commit that follows
+  const outward = [] // publishAction() and remoteAction() of every command, with { where }
   let createsRepo = false // a `git init` or `git clone` came before
   let stages = false // a `git add` or `git update-index` came before
 
@@ -1009,12 +1013,15 @@ export function check(input, config, info) {
         return
       case 'config':
       case 'remote':
+        if (g.sub === 'remote') noteOutward(remoteAction(g.args), { dir: dir ?? cwd })
         settings.push(...configChanges(g.sub, g.args).filter(c => SAFE_CONFIG.test(c) || INCLUDE.test(c)))
         return
       default:
         if (!GIT_BUILTINS.has(g.sub)) resolveAlias(g, dir, assigns, depth)
     }
   }
+
+  const noteOutward = (action, where) => { if (action) outward.push({ ...action, where }) }
 
   /** HEAD as it is now (undefined) and after every earlier switch in the same repo: any of them may fail, so all count. */
   const possibleHeads = ctx => [undefined, ...inSameRepo(ctx, switches).map(s => headAfter(s.ctx, s.target))]
@@ -1052,6 +1059,7 @@ export function check(input, config, info) {
       if (cmd.name === 'git') { handleGit(cmd.xargs ? [...cmd.argv, XARGS_INPUT, XARGS_INPUT] : cmd.argv, cmd.dir, assigns, depth, null); continue }
       if (/^(export|declare|typeset)$/.test(cmd.name)) // `export VAR` without a value: unknown, so take the text $VAR, which matches no rule
         exported.push(...cmd.argv.slice(1).map(w => ({ scope: cmd.scope, text: w.text.includes('=') ? w.text : `${w.text}=$${w.text}` })))
+      noteOutward(publishAction(cmd.name, cmd.argv, assigns), { dir: cmd.dir ?? cwd })
       if (isTextOnly(cmd)) continue
       if (HIDDEN_GIT.test(textOf(cmd.argv))) hidden.push({ by: 'a program other than git', ctx: { dir: cmd.dir ?? cwd, config } })
     }
@@ -1065,6 +1073,9 @@ export function check(input, config, info) {
     if (repo?.isPublic) verdicts.push({ decision: 'deny', ...tags, reason: `${text}. Public repo, blocked. Call git directly; if it is only text, put it into a file or leave out these words.` })
     else verdicts.push({ decision: 'ask', ...tags, reason: `${text}. Run it anyway?` })
   }
+
+  const publishes = checkOutward(outward, config, SECRET_PATTERNS)
+  if (publishes) verdicts.push(publishes)
 
   const worst = verdicts.sort((a, b) => SEVERITY[b.decision] - SEVERITY[a.decision])[0]
   if (worst?.decision === 'deny') return worst

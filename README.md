@@ -52,7 +52,7 @@ waechter is there for mistakes. It is no lock against an agent or a script that 
 - **Commands from Claude Code's [PowerShell tool](https://code.claude.com/docs/en/tools-reference#powershell-tool) are not checked** either. On Windows that tool is usually on: see [Windows](#windows).
 - **The push check does not read content.** It looks at branches, flags and addresses. A key that is already in a commit, for example one you made by hand, goes through on push. Commits in submodules that a push uploads along (`--recurse-submodules`) are not looked at at all.
 - **Commits made without `git commit` are not scanned**: `git merge`, `git rebase`, `git cherry-pick`, `git revert` and `git am`, also with `--continue`.
-- **Publishing without `git push` is not checked**: `gh repo create --push`, `gh repo edit --visibility public`, `gh gist create`, or the text of tags and pull requests.
+- **Publishing without `git push` is not checked by default**: `gh repo create --push`, `gh repo edit --visibility public`, `gh gist create`. With [`outwardActions`](#other-actions-optional) waechter asks before the most common ones. The text of tags and pull requests is never scanned.
 - **It looks before the command runs.** Files count as they are at that moment: in `npm run build && git add -A && git commit …` waechter does not see what the build changes. Nor does it see most other steps of the same line, for example the author addresses in `git merge x && git push`. [These it follows](docs/commands.md#steps-earlier-in-the-same-command).
 - **Repos that you have not listed as public** get no push rules, and a finding only asks.
 - **It knows 10 key formats.** Other secrets are only found by the [entropy check](#entropy-check-optional), which is off by default.
@@ -120,6 +120,22 @@ A remote on `alwaysAskRepoPatterns` always asks, public or not. If the command n
 
 If the check itself fails, waechter asks and names the cause.
 
+### Other actions (optional)
+
+Things can get public without `git push`, and a new remote can send the next push somewhere else. With `"outwardActions": true` (**off by default**) waechter asks before these commands, in every repo, and names the command and its target:
+
+| Command | Asks |
+|---|---|
+| `gh pr create`, `gh release create`, `gh gist create` | always (everybody who has the link can read a secret gist) |
+| `gh repo create` | with `--public` |
+| `gh repo edit` | with `--visibility public` or a variable |
+| `npm publish` | unless `--dry-run` is given |
+| `git remote add <name> <url>`, `git remote set-url <name> <url>` | if the URL matches none of `trustedRemotePatterns`, or contains a variable |
+
+`trustedRemotePatterns` (default empty: every new address asks) is a list of regexes that are searched in the URL. Write the host and your account, starting at the beginning: `"^(https://|git@)github\\.com[:/]your-user/"`. A login in the URL (`https://user:token@…`) does not count for the match and is not shown.
+
+waechter only asks here; it does not read what would be published. Other ways are not covered, for example `gh api`, other package managers, `npx npm publish`, `find -exec`, a `git push` straight to a URL, `gh repo create --private --push`, a script that calls these commands, or an address set with `git config`. While the config is broken, this check is off.
+
 ## False positives (allow list)
 
 Fixtures with fake keys would block you again and again. Two ways to make exceptions, both for the **commit** check:
@@ -156,6 +172,30 @@ The fixed patterns only know known key formats. With `entropyCheck` the hook als
 - **Levels**, named like those of the write check: `"off"` (**default**), `"ask"` (every finding asks), `"block"` (a possible secret counts like a fixed pattern: denied in a public repo, asked elsewhere; for writes it follows `writeCheck`). Hints only ever ask.
 - The message names file and line and masks the value (first 4 characters + length); the value itself is never printed.
 - **Measured:** the test corpus (`test/entropy.test.mjs`) has 50 made-up secrets in realistic assignments (base62, base64, base64url and hex, 20 to 64 characters, generated at run time) and 44 lines that must not alarm (git hashes, checksums, integrity values, lockfile lines, UUIDs, base64 images, long words, identifiers, paths, an SSH public key, placeholders, numbers). Result: **50/50 found (100 %), 0/44 false alarms**; the test requires at least 90 % and at most 2. On random strings of 20 characters about 3 % are missed (mostly because they look like words); from 32 characters on less than 1 %.
+
+## Measured
+
+`npm run messen` sends a fixed list of made-up commands ([`messung/korpus.json`](messung/korpus.json)) through the check, once in a public and once in a private temporary repo. They are never executed. Measured with waechter 0.3.0, Node 22.24.0, Linux and git 2.43.0:
+
+| | Public repo | Private repo |
+|---|---|---|
+| Cases that this README says it must find | 54 of 54 (52 denied, 2 asked) | 32 of 32 (all asked) |
+| False alarms on 154 everyday commands | **6 (all denied)** | **6 (all asked)** |
+
+| Time for the whole hook | Median | 95 % |
+|---|---|---|
+| Command without git | 40 ms | 44 ms |
+| `git commit` | 72 ms | 75 ms |
+| `git push` | 83 ms | 87 ms |
+
+The hook starts before every Bash command, so the first row is added to each of them. The six false alarms:
+
+- `git push -u origin "$(git branch --show-current)"`, and the same with the branch in a variable
+- `cd "$(git rev-parse --show-toplevel)" && git add -A && git commit …`
+- `npm test -- --grep "git commit"` and `python3 -c "print('git commit, then git push')"`
+- `eval "$(ssh-agent)"`
+
+The list was written for this project, with the documented cases in mind: it shows that waechter keeps its promises, not how many real leaks it would catch. The times come from a small demo repo (40 runs each) and grow with the size of the diff. Your own numbers: `npm run messen` in a clone, `npm run -s messen -- --json` for machines. It needs no network and does not read your config.
 
 ## Audit log and `waechter report`
 
@@ -308,7 +348,7 @@ The default config path is `%USERPROFILE%\.config\waechter\config.json`; set `XD
 npm test
 ```
 
-Modules: `shell.mjs` (tokenizer), `gitargs.mjs` (git options, push, refspecs), `entropy.mjs` (entropy check), `waechter.mjs` (checks and hook), `audit.mjs` (log), `report.mjs` (`waechter report`), `setup.mjs` (merging the hook into settings, config validation, no file access) and `cli.mjs` (`init`, `doctor`). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` and `test/scope.test.mjs` (temporary repos, made-up data), `test/waechter.test.mjs`, `test/setup.test.mjs`, `test/cli.test.mjs` (home folder bent to a temporary folder, never the real `~/.claude`), `test/entropy.test.mjs` and `test/entropy-check.test.mjs` (entropy check with corpus), `test/audit.test.mjs` (log and report, always in a temp folder). A CI matrix (ubuntu/macos/windows x Node 18/20/22) is in `.github/workflows/test.yml`.
+Modules: `shell.mjs` (tokenizer), `gitargs.mjs` (git options, push, refspecs), `entropy.mjs` (entropy check), `outward.mjs` (other actions), `waechter.mjs` (checks and hook), `audit.mjs` (log), `report.mjs` (`waechter report`), `setup.mjs` (merging the hook into settings, config validation, no file access) and `cli.mjs` (`init`, `doctor`). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` and `test/scope.test.mjs` (temporary repos, made-up data), `test/waechter.test.mjs`, `test/setup.test.mjs`, `test/cli.test.mjs` (home folder bent to a temporary folder, never the real `~/.claude`), `test/entropy.test.mjs` and `test/entropy-check.test.mjs` (entropy check with corpus), `test/audit.test.mjs` (log and report, always in a temp folder), `test/outward.test.mjs` (other actions), `test/messung.test.mjs` ([measurement](#measured), without the times). A CI matrix (ubuntu/macos/windows x Node 18/20/22) is in `.github/workflows/test.yml`.
 
 ## License
 
