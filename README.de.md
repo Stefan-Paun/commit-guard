@@ -52,7 +52,7 @@ Der Wächter ist für Versehen da. Er ist kein Schloss gegen einen Agenten oder 
 - **Befehle aus dem [PowerShell-Werkzeug](https://code.claude.com/docs/en/tools-reference#powershell-tool) von Claude Code werden ebenfalls nicht geprüft.** Unter Windows ist dieses Werkzeug meist an: siehe [Windows](#windows).
 - **Die Push-Prüfung liest keinen Inhalt.** Sie sieht Branches, Optionen und Adressen an. Ein Schlüssel, der schon in einem Commit steckt, etwa in einem von Hand gemachten, geht beim Push durch. Commits in Submodulen, die ein Push mit hochlädt (`--recurse-submodules`), sieht sie gar nicht an.
 - **Commits, die ohne `git commit` entstehen, werden nicht durchsucht**: `git merge`, `git rebase`, `git cherry-pick`, `git revert` und `git am`, auch mit `--continue`.
-- **Veröffentlichen ohne `git push` wird nicht geprüft**: `gh repo create --push`, `gh repo edit --visibility public`, `gh gist create` oder der Text von Tags und Pull Requests.
+- **Veröffentlichen ohne `git push` wird standardmäßig nicht geprüft**: `gh repo create --push`, `gh repo edit --visibility public`, `gh gist create`. Mit [`outwardActions`](#andere-aktionen-optional) fragt der Wächter vor den häufigsten nach. Der Text von Tags und Pull Requests wird nie durchsucht.
 - **Er schaut hin, bevor der Befehl läuft.** Dateien zählen so, wie sie in diesem Moment sind: Bei `npm run build && git add -A && git commit …` sieht der Wächter nicht, was der Build ändert. Auch die meisten anderen Schritte derselben Zeile sieht er nicht, zum Beispiel die Autor-Adressen bei `git merge x && git push`. [Diese verfolgt er](docs/commands.de.md#frühere-schritte-im-selben-befehl).
 - **Nicht als öffentlich eingetragene Repos** haben keine Push-Regeln, und bei einem Fund fragt er nur.
 - **Er kennt 10 Schlüsselformate.** Andere Geheimnisse findet nur die [Entropie-Prüfung](#entropie-prüfung-optional), und die ist standardmäßig aus.
@@ -99,6 +99,22 @@ Ein Remote aus `alwaysAskRepoPatterns` fragt immer nach, ob öffentlich oder nic
 **Befehle, die er nicht lesen kann**, gelten als unklar: im öffentlichen Repo blockiert, sonst Rückfrage, immer mit Grund. Beispiele sind `eval`, eine Variable als Befehl oder Push-Argument, `xargs git push` und ein Commit nach `git add` einer Datei, die erst derselbe Befehl anlegt. Im öffentlichen Repo trifft das auch Befehle, die nichts mit git zu tun haben, etwa `eval "$(ssh-agent)"`. Die ganze Liste, der Umgang mit Aliasen und anderen Programmen und was während der Prüfung starten kann: [Wie der Wächter Befehle liest](docs/commands.de.md).
 
 Scheitert die Prüfung selbst, fragt der Wächter nach und nennt den Grund.
+
+### Andere Aktionen (optional)
+
+Auch ohne `git push` kann etwas öffentlich werden, und ein neues Remote kann den nächsten Push woandershin schicken. Mit `"outwardActions": true` (**Standard aus**) fragt der Wächter in jedem Repo vor diesen Befehlen nach und nennt den Befehl und sein Ziel:
+
+| Befehl | Rückfrage |
+|---|---|
+| `gh pr create`, `gh release create`, `gh gist create` | immer (auch einen geheimen Gist kann jeder lesen, der den Link hat) |
+| `gh repo create` | mit `--public` |
+| `gh repo edit` | mit `--visibility public` oder einer Variable |
+| `npm publish` | außer mit `--dry-run` |
+| `git remote add <name> <url>`, `git remote set-url <name> <url>` | wenn die URL zu keinem Eintrag in `trustedRemotePatterns` passt oder eine Variable enthält |
+
+`trustedRemotePatterns` (Standard leer: jede neue Adresse fragt nach) ist eine Liste von Regexen, die in der URL gesucht werden. Host und eigenes Konto angeben, vom Anfang an: `"^(https://|git@)github\\.com[:/]your-user/"`. Zugangsdaten in der URL (`https://user:token@…`) zählen beim Vergleich nicht und werden nicht angezeigt.
+
+Der Wächter fragt hier nur nach; was veröffentlicht würde, liest er nicht. Andere Wege deckt er nicht ab, zum Beispiel `gh api`, andere Paketmanager, `npx npm publish`, `find -exec`, ein `git push` direkt an eine URL, `gh repo create --private --push`, ein Skript, das diese Befehle aufruft, oder eine Adresse, die `git config` setzt. Solange die Konfiguration kaputt ist, ist diese Prüfung aus.
 
 ## Schreibprüfung (optional)
 
@@ -254,7 +270,7 @@ Große Diffs: Ist der gestagte Diff (oder das Push-Log) größer als `maxDiffMeg
 
 ## Tests
 
-`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` und `test/scope.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/setup.test.mjs` (Zusammenführen der Einstellungen ohne Dateisystem), `test/cli.test.mjs` (`init`/`doctor`, Heimatordner auf einen Temp-Ordner umgebogen, nie die echte `~/.claude`), `test/entropy.test.mjs` und `test/entropy-check.test.mjs` (Entropie-Prüfung mit Korpus), `test/audit.test.mjs` (Protokoll und Bericht, immer in einem Temp-Ordner). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
+`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` und `test/scope.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/setup.test.mjs` (Zusammenführen der Einstellungen ohne Dateisystem), `test/cli.test.mjs` (`init`/`doctor`, Heimatordner auf einen Temp-Ordner umgebogen, nie die echte `~/.claude`), `test/entropy.test.mjs` und `test/entropy-check.test.mjs` (Entropie-Prüfung mit Korpus), `test/audit.test.mjs` (Protokoll und Bericht, immer in einem Temp-Ordner), `test/outward.test.mjs` (andere Aktionen). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
 
 ## Lizenz
 

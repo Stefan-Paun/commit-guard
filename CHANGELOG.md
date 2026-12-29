@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `outwardActions` (off by default): asks before `gh pr create`, `gh release create`, `gh gist create`, `gh repo create --public`, `gh repo edit --visibility public` and `npm publish`, and before `git remote add`/`set-url` with an address that matches none of `trustedRemotePatterns` (#9).
+
 ## 0.3.0
 
 ### Upgrading from 0.2.1
