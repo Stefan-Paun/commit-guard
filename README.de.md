@@ -138,6 +138,30 @@ Die festen Muster kennen nur bekannte Schlüsselformate. Mit `entropyCheck` such
 - Die Meldung nennt Datei und Zeile und maskiert den Wert (erste 4 Zeichen + Länge); der Wert selbst wird nie ausgegeben.
 - **Gemessen:** Der Test-Korpus (`test/entropy.test.mjs`) enthält 50 erfundene Geheimnisse in realistischen Zuweisungen (Base62, Base64, Base64url und Hex, 20 bis 64 Zeichen, zur Laufzeit erzeugt) und 44 Zeilen, die nicht anschlagen dürfen (Git-Hashes, Prüfsummen, Integritätswerte, Lockfile-Zeilen, UUIDs, Base64-Bilder, lange Wörter, Bezeichner, Pfade, ein öffentlicher SSH-Schlüssel, Platzhalter, Zahlen). Ergebnis: **50/50 gefunden (100 %), 0/44 Fehlalarme**; der Test verlangt mindestens 90 % und höchstens 2. Bei Zufallsketten von 20 Zeichen entgehen etwa 3 % (meist, weil sie wortartig aussehen), ab 32 Zeichen unter 1 %.
 
+## Gemessen
+
+`npm run messen` schickt eine feste Liste erfundener Befehle ([`messung/korpus.json`](messung/korpus.json)) durch die Prüfung, einmal in einem öffentlichen und einmal in einem privaten Temp-Repo. Ausgeführt werden sie nie. Gemessen mit waechter 0.3.0, Node 22.24.0, Linux und git 2.43.0:
+
+| | Öffentliches Repo | Privates Repo |
+|---|---|---|
+| Fälle, die er laut dieser README erkennen muss | 54 von 54 (52 blockiert, 2 Rückfragen) | 32 von 32 (alles Rückfragen) |
+| Fehlalarme bei 154 alltäglichen Befehlen | **6 (alle blockiert)** | **6 (alles Rückfragen)** |
+
+| Laufzeit des ganzen Hooks | Median | 95 % |
+|---|---|---|
+| Befehl ohne git | 40 ms | 44 ms |
+| `git commit` | 72 ms | 75 ms |
+| `git push` | 83 ms | 87 ms |
+
+Der Hook startet vor jedem Bash-Befehl, die erste Zeile kommt also bei jedem dazu. Die sechs Fehlalarme:
+
+- `git push -u origin "$(git branch --show-current)"` und dasselbe mit dem Branch in einer Variable
+- `cd "$(git rev-parse --show-toplevel)" && git add -A && git commit …`
+- `npm test -- --grep "git commit"` und `python3 -c "print('git commit, then git push')"`
+- `eval "$(ssh-agent)"`
+
+Die Liste wurde für dieses Projekt geschrieben, mit Blick auf die dokumentierten Fälle: Sie zeigt, dass der Wächter seine Zusagen hält, nicht, wie viele echte Lecks er fände. Die Zeiten stammen aus einem kleinen Demo-Repo (je 40 Läufe) und wachsen mit der Größe des Diffs. Selbst nachmessen: `npm run messen` in einem Klon, maschinenlesbar mit `npm run -s messen -- --json`. Das braucht kein Netz und liest die eigene Konfiguration nicht.
+
 ## Protokoll und `waechter report`
 
 Der Wächter führt ein kleines lokales Protokoll seiner Entscheidungen, damit man sieht, ob er etwas bringt und wo er nervt.
@@ -270,7 +294,7 @@ Große Diffs: Ist der gestagte Diff (oder das Push-Log) größer als `maxDiffMeg
 
 ## Tests
 
-`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` und `test/scope.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/setup.test.mjs` (Zusammenführen der Einstellungen ohne Dateisystem), `test/cli.test.mjs` (`init`/`doctor`, Heimatordner auf einen Temp-Ordner umgebogen, nie die echte `~/.claude`), `test/entropy.test.mjs` und `test/entropy-check.test.mjs` (Entropie-Prüfung mit Korpus), `test/audit.test.mjs` (Protokoll und Bericht, immer in einem Temp-Ordner), `test/outward.test.mjs` (andere Aktionen). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
+`npm test` (Node 18+, keine Abhängigkeiten). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` und `test/scope.test.mjs` (temporäre Repos, erfundene Daten), `test/waechter.test.mjs`, `test/setup.test.mjs` (Zusammenführen der Einstellungen ohne Dateisystem), `test/cli.test.mjs` (`init`/`doctor`, Heimatordner auf einen Temp-Ordner umgebogen, nie die echte `~/.claude`), `test/entropy.test.mjs` und `test/entropy-check.test.mjs` (Entropie-Prüfung mit Korpus), `test/audit.test.mjs` (Protokoll und Bericht, immer in einem Temp-Ordner), `test/outward.test.mjs` (andere Aktionen), `test/messung.test.mjs` ([Messung](#gemessen), ohne die Laufzeiten). Eine CI-Matrix (ubuntu/macos/windows × Node 18/20/22) liegt in `.github/workflows/test.yml`.
 
 ## Lizenz
 

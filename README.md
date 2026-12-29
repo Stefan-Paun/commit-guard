@@ -173,6 +173,30 @@ The fixed patterns only know known key formats. With `entropyCheck` the hook als
 - The message names file and line and masks the value (first 4 characters + length); the value itself is never printed.
 - **Measured:** the test corpus (`test/entropy.test.mjs`) has 50 made-up secrets in realistic assignments (base62, base64, base64url and hex, 20 to 64 characters, generated at run time) and 44 lines that must not alarm (git hashes, checksums, integrity values, lockfile lines, UUIDs, base64 images, long words, identifiers, paths, an SSH public key, placeholders, numbers). Result: **50/50 found (100 %), 0/44 false alarms**; the test requires at least 90 % and at most 2. On random strings of 20 characters about 3 % are missed (mostly because they look like words); from 32 characters on less than 1 %.
 
+## Measured
+
+`npm run messen` sends a fixed list of made-up commands ([`messung/korpus.json`](messung/korpus.json)) through the check, once in a public and once in a private temporary repo. They are never executed. Measured with waechter 0.3.0, Node 22.24.0, Linux and git 2.43.0:
+
+| | Public repo | Private repo |
+|---|---|---|
+| Cases that this README says it must find | 54 of 54 (52 denied, 2 asked) | 32 of 32 (all asked) |
+| False alarms on 154 everyday commands | **6 (all denied)** | **6 (all asked)** |
+
+| Time for the whole hook | Median | 95 % |
+|---|---|---|
+| Command without git | 40 ms | 44 ms |
+| `git commit` | 72 ms | 75 ms |
+| `git push` | 83 ms | 87 ms |
+
+The hook starts before every Bash command, so the first row is added to each of them. The six false alarms:
+
+- `git push -u origin "$(git branch --show-current)"`, and the same with the branch in a variable
+- `cd "$(git rev-parse --show-toplevel)" && git add -A && git commit …`
+- `npm test -- --grep "git commit"` and `python3 -c "print('git commit, then git push')"`
+- `eval "$(ssh-agent)"`
+
+The list was written for this project, with the documented cases in mind: it shows that waechter keeps its promises, not how many real leaks it would catch. The times come from a small demo repo (40 runs each) and grow with the size of the diff. Your own numbers: `npm run messen` in a clone, `npm run -s messen -- --json` for machines. It needs no network and does not read your config.
+
 ## Audit log and `waechter report`
 
 waechter keeps a small local log of its decisions so you can see whether it helps and where it gets in the way.
@@ -324,7 +348,7 @@ The default config path is `%USERPROFILE%\.config\waechter\config.json`; set `XD
 npm test
 ```
 
-Modules: `shell.mjs` (tokenizer), `gitargs.mjs` (git options, push, refspecs), `entropy.mjs` (entropy check), `outward.mjs` (other actions), `waechter.mjs` (checks and hook), `audit.mjs` (log), `report.mjs` (`waechter report`), `setup.mjs` (merging the hook into settings, config validation, no file access) and `cli.mjs` (`init`, `doctor`). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` and `test/scope.test.mjs` (temporary repos, made-up data), `test/waechter.test.mjs`, `test/setup.test.mjs`, `test/cli.test.mjs` (home folder bent to a temporary folder, never the real `~/.claude`), `test/entropy.test.mjs` and `test/entropy-check.test.mjs` (entropy check with corpus), `test/audit.test.mjs` (log and report, always in a temp folder), `test/outward.test.mjs` (other actions). A CI matrix (ubuntu/macos/windows x Node 18/20/22) is in `.github/workflows/test.yml`.
+Modules: `shell.mjs` (tokenizer), `gitargs.mjs` (git options, push, refspecs), `entropy.mjs` (entropy check), `outward.mjs` (other actions), `waechter.mjs` (checks and hook), `audit.mjs` (log), `report.mjs` (`waechter report`), `setup.mjs` (merging the hook into settings, config validation, no file access) and `cli.mjs` (`init`, `doctor`). Tests: `test/shell.test.mjs`, `test/gitargs.test.mjs`, `test/check.test.mjs` and `test/scope.test.mjs` (temporary repos, made-up data), `test/waechter.test.mjs`, `test/setup.test.mjs`, `test/cli.test.mjs` (home folder bent to a temporary folder, never the real `~/.claude`), `test/entropy.test.mjs` and `test/entropy-check.test.mjs` (entropy check with corpus), `test/audit.test.mjs` (log and report, always in a temp folder), `test/outward.test.mjs` (other actions), `test/messung.test.mjs` ([measurement](#measured), without the times). A CI matrix (ubuntu/macos/windows x Node 18/20/22) is in `.github/workflows/test.yml`.
 
 ## License
 
